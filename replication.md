@@ -9,7 +9,10 @@ The following section lists instructions to replicate each figure. Simulations h
 ### Figures 1, 3, 4, 5 and 6 
 To run the simulations navigate to the project directory and run 
 
-```julia --threads=auto --check-bounds=no scripts/run_experiment.jl -c=basecase -o=out_basecase -n=6 -N=1000 --step_bias=0.005```
+```
+julia --threads=auto --check-bounds=no scripts/run_experiment.jl -c=basecase -o=out_basecase -n=6 -N=1000 --step_bias=0.005
+julia --threads=auto --check-bounds=no scripts/run_experiment.jl -c=basecase -o=out_basecase_det -n=6 -N=1000 --step_bias=0.005 --deterministic
+```
 
 To generate the figures run
 
@@ -20,12 +23,6 @@ To generate the figures run
 To run the simulations navigate to the project directory and run 
 
 ```julia --threads=auto --check-bounds=no scripts/run_grid.jl -c=gridsearch -o=out_grid_search -N=1000```
-
-To generate the figures run
-
-```julia --threads=auto scripts/paper_figures.jl```
-
-(`paper_figures.jl` builds all paper figures, including the grid Figures 2 and 7, into `paper_figures/`)
 
 
 ### Figure 8
@@ -108,3 +105,9 @@ To generate the figures run
 julia --threads=auto scripts/make_figures.jl -i=out_increasing --step_bias=0.005
 julia --threads=auto scripts/make_figures.jl -i=out_decreasing --step_bias=0.005
 ```
+
+### Paper figures
+
+Once all the simulations above have been run, one can generate all the paper figures for these simulations with
+
+```julia --threads=auto scripts/paper_figures.jl```
