@@ -92,7 +92,7 @@ avg_is_converged = mean_(is_converged,dims=3)
 
 set_nash, best_nash = get_equilibria(1001)
 
-format_scientific(x) = string(round(x / 10.0^floor(Int, log10(abs(x))), digits=2), " \\times 10^{", floor(Int, log10(abs(x))), "}")
+format_scientific(x) = string(round(x / 10.0^floor(Int, log10(abs(x))), digits=3), " \\times 10^{", floor(Int, log10(abs(x))), "}")
 
 pls_expected_reward_r = Axis[]
 pls_posterior_mean_variance = Axis[]
