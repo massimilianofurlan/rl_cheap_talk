@@ -302,10 +302,10 @@ function has_merger(previous_point, next_point, projection)
     return any(get_merger_weight(previous_point, next_point, projection, m, l) !== nothing for m in 1:n_messages for l in m+1:n_messages)
 end
 
-function trace_aqre(point::Array{Float64,1}, projection::Array{Float64,2}; lower_temp = temp_min, step_size = 0.005, min_step_size = 1e-8, max_steps = 10000, stop_at_merger = false)
-    # start continuation towards higher temperatures
+function trace_aqre(point::Array{Float64,1}, projection::Array{Float64,2}; lower_temp = temp_min, step_size = 0.005, min_step_size = 1e-8, max_steps = 10000, stop_at_merger = false, direction = vcat(zeros(n_messages), 1.0))
+    # orient the first step towards higher temperatures unless a direction is supplied
     points = [point]
-    predicted_point, tangent = copy(point), vcat(zeros(n_messages), 1.0)
+    predicted_point, tangent = copy(point), copy(direction)
     solver, get_residual, get_projected_jacobian = get_continuation_solver(predicted_point, tangent, projection)
     jacobian = zeros(n_messages, length(point))
     tangent = get_continuation_tangent(point, tangent, jacobian, get_projected_jacobian)
@@ -378,6 +378,20 @@ function solve_aqre_junction(residual, guess::Array{Float64,1}, parameters::Tupl
     return solution.u
 end
 
+function approaches_aqre_junction(point, junction, projection, m, l, lower_temp)
+    # halve the gap four times and check that the solutions approach the junction
+    # cannot distinguish junctions closer than the last gap
+    distance = norm(point - junction)
+    for i in 1:4
+        gap = (point[l] - point[m]) / 2
+        next_point = solve_aqre_junction(get_message_gap_residual, (point + junction)/2, (projection,m,l,gap), lower_temp; abstol = 1e-10)
+        next_point === nothing && return false
+        norm(next_point - point) < norm(point - junction) && norm(next_point - junction) < norm(point - junction) || return false
+        point = next_point
+    end
+    return norm(point - junction) <= distance / 8
+end
+
 function solve_aqre_merger(previous_point::Array{Float64,1}, next_point::Array{Float64,1}, projection::Array{Float64,2}, m::Int, l::Int, lower_temp::Float64, weight::Float64)
     # locate the split on the face where messages m and l have the same mean
     contrast = projection[:,l] - projection[:,m]
@@ -386,26 +400,89 @@ function solve_aqre_merger(previous_point::Array{Float64,1}, next_point::Array{F
     merger = solve_aqre_junction(get_aqre_merger_residual, guess, (parent,m), lower_temp)
     merger === nothing && return nothing
     norm(merger - guess) <= norm(next_point - previous_point) || return nothing
-
-    # halve the gap four times, starting from the endpoint farther from the tie
+    # start from the endpoint farther from the tie
     child = weight >= 0.5 ? previous_point : next_point
-    distance = norm(child - merger)
-    for i in 1:4
-        gap = (child[l] - child[m]) / 2
-        next_child = solve_aqre_junction(get_message_gap_residual, (child + merger)/2, (projection,m,l,gap), lower_temp; abstol = 1e-10)
-        next_child === nothing && return nothing
-        norm(next_child - child) < norm(child - merger) && norm(next_child - merger) < norm(child - merger) || return nothing
-        child = next_child
-    end
-    norm(child - merger) <= distance / 8 || return nothing
+    approaches_aqre_junction(child, merger, projection, m, l, lower_temp) || return nothing
     return merger, parent
 end
 
-function get_aqre_connection(point::Array{Float64,1}, projection::Array{Float64,2}, lower_temp::Float64; mergers = [])
-    # each verified merger removes at least one independent message difference
-    for _ in 1:n_messages
-        maximum(abs, point[1:n_messages] .- aqre_p_t'aqre_T) <= 1e-10 && return "connected"
-        points, stop = trace_aqre(point, projection; lower_temp = lower_temp, stop_at_merger = true)
+function get_message_ties(projection)
+    # two messages stay tied if their columns in the projection are equal
+    return [norm(projection[:,m] - projection[:,l]) < 1e-10 for m in 1:n_messages, l in 1:n_messages]
+end
+
+function get_split_junctions(points, projection, lower_temp)
+    # locate splits on the face where each group of messages stays tied
+    tied = get_message_ties(projection)
+    junctions = []
+    for group in unique(eachcol(tied))
+        count(group) > 1 || continue
+        m = findfirst(group)
+        splitting = [last(get_aqre_merger_residual(point, (projection,m))) for point in points]
+        for i in 2:length(points)
+            # skip the split a trace starts from
+            splitting[i-1] * splitting[i] < 0 && abs(splitting[i-1]) > 1e-8 || continue
+            weight = splitting[i-1] / (splitting[i-1] - splitting[i])
+            previous_point, next_point = points[i-1], points[i]
+            guess = previous_point + weight * (next_point - previous_point)
+            junction = solve_aqre_junction(get_aqre_merger_residual, guess, (projection,m), lower_temp)
+            junction === nothing && continue
+            norm(junction - guess) <= norm(next_point - previous_point) && push!(junctions, (junction,m))
+        end
+    end
+    return junctions, tied
+end
+
+function get_aqre_connection(point::Array{Float64,1}, projection::Array{Float64,2}, lower_temp::Float64; mergers = [], splits = [], step_size = 0.005, max_traces = 100)
+    # follow the merger path first, then any additional branches found at a split
+    pending, starts = [], [point]
+    path, path_splits = mergers, []
+    status = nothing
+    direction = vcat(zeros(n_messages), 1.0)
+
+    function add_branches!(junction, tied, message, prior_mergers, prior_splits)
+        # keep the other tied groups together when this group splits
+        group = findall(tied[:,message])
+        for k in 1:length(group)-1
+            lower, upper = group[1:k], group[k+1:end]
+            is_equal = copy(tied)
+            is_equal[lower,upper] .= false
+            is_equal[upper,lower] .= false
+            split_projection = is_equal ./ sum(is_equal, dims=2)
+            # keep the first solve close to the tie even when the continuation step is larger
+            gap = min(step_size, 0.004)
+            guess = copy(junction)
+            guess[lower] .-= gap * (length(upper)/length(group))
+            guess[upper] .+= gap * (length(lower)/length(group))
+            m, l = first(lower), first(upper)
+            start = solve_aqre_junction(get_message_gap_residual, guess, (split_projection,m,l,gap), lower_temp; abstol = 1e-10)
+            start === nothing && continue
+            any(previous -> norm(previous - start) < 1e-7, starts) && continue
+            approaches_aqre_junction(start, junction, split_projection, m, l, lower_temp) || continue
+            push!(starts, start)
+            # the number of preceding mergers locates this split on the path
+            record = Dict("after_mergers" => length(prior_mergers), "lower" => lower, "upper" => upper, "junction" => junction, "start" => start)
+            push!(pending, (start,split_projection,normalize(start - junction),copy(prior_mergers),[prior_splits; [record]]))
+        end
+    end
+
+    n_traces = 0
+    while true
+        if maximum(abs, point[1:n_messages] .- aqre_p_t'aqre_T) <= 1e-10
+            if isempty(path_splits) == false
+                empty!(mergers)
+                append!(mergers, path)
+                append!(splits, path_splits)
+            end
+            return "connected"
+        end
+        n_traces >= max_traces && return "trace_limit"
+        n_traces += 1
+        points, stop = trace_aqre(point, projection; lower_temp = lower_temp, step_size = step_size, stop_at_merger = true, direction = direction)
+        junctions, tied = get_split_junctions(points, projection, lower_temp)
+        for (junction, m) in junctions
+            add_branches!(junction, tied, m, path, path_splits)
+        end
         junction = nothing
         for i in 2:length(points)
             previous_point, next_point = points[i-1], points[i]
@@ -415,18 +492,31 @@ function get_aqre_connection(point::Array{Float64,1}, projection::Array{Float64,
                 weight === nothing && continue
                 junction = solve_aqre_merger(previous_point, next_point, projection, m, l, lower_temp, weight)
                 if junction !== nothing
-                    push!(mergers, (m,l,first(junction)))
+                    merger, parent = junction
+                    push!(path, (m,l,merger))
+                    tied = get_message_ties(parent)
+                    add_branches!(merger, tied, m, path, path_splits)
                     break
                 end
                 unresolved = true
             end
             junction !== nothing && break
-            unresolved == true && return "unresolved_merger"
+            if unresolved == true
+                stop = "unresolved_merger"
+                break
+            end
         end
-        junction === nothing && return stop
-        point, projection = junction
+        # continue through each merger before taking the next branch at a split
+        if junction !== nothing
+            point, projection = junction
+            direction = vcat(zeros(n_messages), 1.0)
+        else
+            # report where the original merger path stopped if no branch connects
+            isempty(path_splits) && (status = stop)
+            isempty(pending) && return status
+            point, projection, direction, path, path_splits = popfirst!(pending)
+        end
     end
-    return "unresolved_merger"
 end
 
 function get_aqre_roots(n_intervals::Int; failures = Dict())
@@ -501,11 +591,13 @@ function get_connected_nash(set_nash::Dict; attempts = [])
         # try a lower temperature if there is no Nash match
         for temp in (temp_min, temp_min/2, temp_min/4)
             point, status = get_aqre_nash_match(initial_mean, temp, set_nash["induced_actions"], idx)
-            mergers = []
+            mergers, splits = [], []
             if status == "matched"
-                status = get_aqre_connection(point, get_aqre_projection(point[1:n_messages]), temp; mergers = mergers)
+                status = get_aqre_connection(point, get_aqre_projection(point[1:n_messages]), temp; mergers = mergers, splits = splits)
             end
-            push!(attempts, Dict("nash_idx" => idx, "initial_mean" => initial_mean, "temp" => temp, "status" => status, "mergers" => mergers))
+            attempt = Dict("nash_idx" => idx, "initial_mean" => initial_mean, "temp" => temp, "status" => status, "mergers" => mergers)
+            isempty(splits) == false && (attempt["splits"] = splits)
+            push!(attempts, attempt)
             status == "connected" && (is_connected[idx] = true)
             point !== nothing && break
         end
@@ -726,7 +818,7 @@ function plot_aqre_reachability(posterior_mean_variance::Array{Float32,2}, poste
             else
                 push!(pl, @pgf Plot({no_marks, line_width = lw_value, color = "green!80!black", opacity = 0.4, forget_plot = labelled}, Coordinates([(set_biases[i],y),(set_biases[j],y)])))
             end
-            labelled == false && push!(pl, LegendEntry(raw"\shortstack[l]{path to babbling\\{\footnotesize no green = no path found}}"))
+            labelled == false && push!(pl, LegendEntry("connected"))
             labelled = true
         end
     end
