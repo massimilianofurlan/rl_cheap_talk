@@ -48,8 +48,8 @@ alpha_r = 0.10
 # policy type (softmax, eps-greedy)
 policy_type = "eps-greedy"
 # exploration decay
-expl_decay_s = 0.000002
-expl_decay_r = 0.000002
+expl_decay_s = 2.5e-6
+expl_decay_r = 2.5e-6
 expl0_s = 0.50
 expl0_r = 0.50
 
