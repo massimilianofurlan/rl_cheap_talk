@@ -264,6 +264,17 @@ end
 
 mkpath(FIG_DIR); mkpath(PDF_DIR)
 
+# shared expected-rewards legend, set in the paper's 11pt Latin Modern font
+pl_reward_legend = @pgf Axis({hide_axis, scale_only_axis, width = "1pt", height = "1pt",
+	xmin = 0, xmax = 1, ymin = 0, ymax = 1,
+	legend_style = {at = "(0,0)", anchor = "center", legend_columns = -1, column_sep = "3.5pt"}},
+	LegendImage({only_marks, mark = "square*", fill = "blue", draw = "blue", opacity = 0.6}), LegendEntry("simulations"),
+	LegendImage({color = "red", solid, line_width = lw_value, opacity = 0.4, blend_mode = "multiply"}), LegendEntry("optimal equilibrium"),
+	LegendImage({color = "darkgray", dotted, blend_mode = "multiply"}), LegendEntry("babbling equilibrium"))
+reward_legend = TikzPicture(raw"\fontencoding{T1}\fontfamily{lmr}\fontsize{10.95}{13.6}\selectfont", pl_reward_legend)
+pgfsave(joinpath(FIG_DIR, "legend_expected_rewards.tikz"), reward_legend)
+pgfsave(joinpath(PDF_DIR, "legend_expected_rewards.pdf"), reward_legend)
+
 # ---- baseline figures (from out_basecase) ----
 println("\n[paper figures] baseline (out_basecase)")
 set_biases = collect(0.00f0:STEP_BIAS:0.5f0)
