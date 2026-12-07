@@ -204,7 +204,8 @@ set_partitions = [p for p in set_partitions if p in optimal_partition || max_fre
 get_policy_s(p) = convert_partition_to_policy(digits(p-1, base=2, pad=n_states-1))   # inverts get_partition
 informativeness = [p < 0 ? nonpartitional_I[-p] : get_posterior_mean_variance(get_policy_s(p)) for p in set_partitions]
 partition_rank = [count(informativeness .- I .> tol_I) for I in informativeness]
-set_partitions = set_partitions[sortperm(partition_rank)]
+row_order = sortperm(partition_rank)
+set_partitions = set_partitions[row_order]
 
 # labels: posterior mean of each type, a dash for the non-partitional policies
 get_posterior_mean(policy_s) = round.(policy_s * get_posterior(policy_s)'T, digits=2)
@@ -212,20 +213,30 @@ nonpartitional_label(p) = count(set_partitions .< 0) == 1 ? "--" : string("-- ("
 labels = [p < 0 ? nonpartitional_label(p) : string(raw"$(", join(get_posterior_mean(get_policy_s(p)), ", "), raw")$") for p in set_partitions]
 
 # PARTITION DISTRIBUTION (stochastic above each row line, deterministic below, optimal across both)
-pl_policy_s_dist = plot_partition_dist(partition_sto, set_partitions; yticklabel = labels,
+pl_policy_s_dist = plot_partition_dist(partition_sto, set_partitions; title = "distribution of sender policies",
+													yticklabel = labels, width = H_MAIN * ratio, height = H_MAIN,
 													legend = "stochastic", legend_pos = "out_bottom",
 													color = "blue!50", yshift = "1.875pt");   # half the line width
 pl_policy_s_dist = plot_partition_dist!(pl_policy_s_dist, partition_det, set_partitions; legend = "deterministic", color = "green!55!black!75", yshift = "-1.875pt");
 pl_policy_s_dist = plot_partition_dist!(pl_policy_s_dist, optimal_partition, set_partitions; legend = "optimal", color = "red", style = "solid, line width=3.5pt", opacity = 0.4);
 # tighter legend, so that it fits inside the panel width
 push!(pl_policy_s_dist.options, raw"legend style={font=\footnotesize, column sep = 2pt}")
+
+# informativeness column, with the heading centered over the two-decimal values
+right_labels = [raw"\node[anchor=south west, inner sep=0pt, font=\footnotesize] at ([xshift=12pt,yshift=2pt]axis description cs:1,1) {\settowidth{\dimen0}{$0.00$}\makebox[\dimen0][c]{$I$}};"]
+for (i, info) in enumerate(informativeness[row_order])
+	y = 1 - (i - 0.5) / length(row_order)
+	value = @sprintf("%.2f", clamp(info, 0, 1))
+	push!(right_labels, raw"\node[anchor=west, inner sep=0pt, font=\footnotesize] at ([xshift=12pt]axis description cs:1," * string(y) * raw") {$" * value * raw"$};")
+end
+push!(pl_policy_s_dist.options, "extra description/.code={" * join(right_labels, " ") * "}")
 pgfsave(joinpath(FIG_DIR, "policy_s_dist.tikz"), pl_policy_s_dist)
 pgfsave(joinpath(PDF_DIR, "policy_s_dist.pdf"), pl_policy_s_dist)
 return nothing
 
 end  # make_policy_s_dist
 
-const STEP_BIAS  = 0.005f0                                            # baseline + robustness
+const STEP_BIAS  = 0.005f0                                            # baseline + robustness + eps-greedy
 
 # output dir from args: -o/--outdir OUTDIR, -o=OUTDIR, or bare positional (default paper_figures/)
 # relative paths resolve against ROOT (latex moves the working dir during pdf generation)
@@ -250,9 +261,9 @@ const FIG_DIR    = parse_outdir(ARGS, "paper_figures")               # tikz + pd
 const PDF_DIR    = joinpath(FIG_DIR, "pdf")
 
 # heights (fractional unit; x10 -> cm)
-const H_MAIN  = 0.35         # 3.5000 cm  (baseline expected_rewards, posterior_mean_variance_modal)
+const H_MAIN  = 0.35         # 3.5000 cm  (baseline and eps-greedy expected_rewards, posterior_mean_variance_modal)
 const H_ROB   = 0.2625       # 2.6250 cm  (robustness expected_rewards panels)
-const H_ERROR = 0.35 * ratio / 2   # 2.8316 cm  (optimization_errors 2x2 panels; = width/2)
+const H_ERROR = 0.35 * ratio / 2   # 2.8316 cm  (optimization_errors and max_mass_on_suboptim panels; = width/2)
 
 # the single parameter sub-directory inside an out_* directory (what read_data expects)
 function data_subdir(out_dir)
@@ -296,7 +307,6 @@ make_figures(sto_dir, data_sto;
 	))
 
 # ---- sender policy distribution (from out_basecase and out_basecase_det) ----
-# panel size: 7.2812cm x 0.5cm per partition row
 println("\n[paper figures] sender policy distribution (out_basecase, out_basecase_det)")
 _, data_det = read_data(data_subdir(joinpath(ROOT, "out_basecase_det")))
 make_policy_s_dist(data_sto, data_det)
@@ -321,6 +331,16 @@ for (out, paper_name) in robustness
 		save_dir = FIG_DIR, pdf_dir = PDF_DIR,
 		names = Dict("expected_rewards" => paper_name))
 end
+
+# ---- eps-greedy figures (from out_eps_greedy) ----
+println("\n[paper figures] eps-greedy (out_eps_greedy)")
+make_figures(data_subdir(joinpath(ROOT, "out_eps_greedy"));
+	step_bias = STEP_BIAS, main_height = H_MAIN, error_height = H_ERROR, expected_hsep = "72pt",
+	save_dir = FIG_DIR, pdf_dir = PDF_DIR,
+	names = Dict(
+		"expected_rewards"     => "expected_rewards_eps_greedy",
+		"max_mass_on_suboptim" => "max_mass_on_suboptim_eps_greedy",
+	))
 
 # ---- grids (from out_grid_search) ----
 # grid panel sizes: 3x3 panel 4.3147cm x 2.6667cm ; 5x5 panel 2.5cm x 1.25cm
