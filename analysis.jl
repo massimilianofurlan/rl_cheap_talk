@@ -1,11 +1,10 @@
 
 # convergence analysis
-function convergence_analysis(Q_s, Q_r, n_episodes, n_visits)
+function convergence_analysis(Q_s, Q_r, n_episodes)
     # analyze experiments at convergence 
 
     # no analysis in raw mode 
     dict_input = Dict(name => value for (name, value) in zip(@names(Q_s, Q_r, n_episodes), (Q_s, Q_r, n_episodes)))
-    save_visits && (dict_input["n_visits"] = n_visits)
     raw && return dict_input
 
     # preallocate arrays
@@ -41,13 +40,12 @@ function convergence_analysis(Q_s, Q_r, n_episodes, n_visits)
         # get policies at convergence
         policy_s[:,:,z] = get_policy(Q_s[:,:,z], 1f-30)
         policy_r[:,:,z] = get_policy(Q_r[:,:,z], 1f-30)
-        # order Q-matrices, policies, and visit counter (edited in place)
+        # order Q-matrices and policies
         order = get_order(policy_s[:,:,z])
         Q_s[:,:,z] = Q_s[:,order,z]
         Q_r[:,:,z] = Q_r[order,:,z]
         policy_s[:,:,z] = policy_s[:,order,z]
         policy_r[:,:,z] = policy_r[order,:,z]
-        n_visits[:,:,:,z] = n_visits[:,order,:,z]
         # local aliases avoid repeated slicing allocations
         Q_s_, Q_r_ = Q_s[:,:,z], Q_r[:,:,z]
         policy_s_, policy_r_ = policy_s[:,:,z], policy_r[:,:,z]
@@ -91,8 +89,8 @@ function convergence_analysis(Q_s, Q_r, n_episodes, n_visits)
         # check if agents have converged 
         is_converged[z] = n_episodes[z] < n_max_episodes
         # check if converged policies are greedy wrt converged Q-values
-        is_greedy_s[z] = is_greedy(Q_s_, expl_s[n_episodes[z]])
-        is_greedy_r[z] = is_greedy(Q_r_, expl_r[n_episodes[z]])
+	is_greedy_s[z] = is_greedy(Q_s_, expl_s[n_episodes[z]])
+	is_greedy_r[z] = is_greedy(Q_r_, expl_r[n_episodes[z]])
     end
 
     # convert results to dict
