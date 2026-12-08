@@ -320,13 +320,12 @@ pl_is_partitional = plot_avg!(pl_is_partitional, is_partitional; ci_flag = false
 pl_is_partitional = plot_eq_bound!(pl_is_partitional,posterior_mean_variance_best);
 
 
-# group consecutive biases sharing the same induced type->action map (argmax action per type)
+# group consecutive biases with the same induced action distributions
 function distinct_equilibria(induced, biases)
-	maps = [[argmax(induced[t,:,bi]) for t in 1:size(induced,1)] for bi in 1:length(biases)]
 	groups = Tuple{Int,Float32,Float32}[]
 	start = 1
 	for i in 2:length(biases)
-		maps[i] == maps[start] && continue
+		is_approx(induced[:,:,i], induced[:,:,start]) && continue
 		push!(groups, (start, biases[start], biases[i-1]))
 		start = i
 	end
