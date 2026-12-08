@@ -314,6 +314,7 @@ function trace_aqre(point::Array{Float64,1}, projection::Array{Float64,2}; lower
         predicted_point .= point .+ step_size .* tangent
         SciMLBase.reinit!(solver, predicted_point)
         solution = solve!(solver)
+        failure = "step_too_small"
         if SciMLBase.successful_retcode(solution) && norm(solution.u - predicted_point) <= step_size / 2
             temp = exp(solution.u[end])
             if temp < lower_temp || temp > temp_max
@@ -323,14 +324,13 @@ function trace_aqre(point::Array{Float64,1}, projection::Array{Float64,2}; lower
                 weight = (log(boundary) - point[end]) / (solution.u[end] - point[end])
                 guess = point + weight * (solution.u - point)
                 endpoint = solve_aqre(guess, projection)
-                if SciMLBase.successful_retcode(endpoint) && norm(endpoint.u - guess) <= norm(solution.u - point)
-                    maximum(abs, get_aqre_residual(endpoint.u[1:n_messages], boundary)) <= 1e-10 || return points, "unresolved_boundary"
+                nearby = SciMLBase.successful_retcode(endpoint) && norm(endpoint.u - guess) <= norm(solution.u - point)
+                if nearby && maximum(abs, get_aqre_residual(endpoint.u[1:n_messages], boundary)) <= 1e-10
                     push!(points, endpoint.u)
                     return points, "temperature_limit"
                 end
-                return points, "unresolved_boundary"
-            end
-            if maximum(abs, get_residual(view(solution.u,1:n_messages), temp)) <= 1e-10
+                failure = "unresolved_boundary"
+            elseif maximum(abs, get_residual(view(solution.u,1:n_messages), temp)) <= 1e-10
                 point = copy(solution.u)
                 push!(points, point)
                 stop_at_merger && has_merger(points[end-1], point, projection) && return points, "merger_candidate"
@@ -339,7 +339,7 @@ function trace_aqre(point::Array{Float64,1}, projection::Array{Float64,2}; lower
             end
         end
         step_size /= 2
-        step_size >= min_step_size || return points, "step_too_small"
+        step_size >= min_step_size || return points, failure
     end
     return points, "step_limit"
 end
@@ -484,9 +484,9 @@ function get_aqre_connection(point::Array{Float64,1}, projection::Array{Float64,
             add_branches!(junction, tied, m, path, path_splits)
         end
         junction = nothing
-        for i in 2:length(points)
-            previous_point, next_point = points[i-1], points[i]
-            unresolved = false
+        # only the final step can contain a merger because the trace stops at the first possible merger
+        if length(points) >= 2
+            previous_point, next_point = points[end-1], points[end]
             for m in 1:n_messages, l in m+1:n_messages
                 weight = get_merger_weight(previous_point, next_point, projection, m, l)
                 weight === nothing && continue
@@ -494,16 +494,10 @@ function get_aqre_connection(point::Array{Float64,1}, projection::Array{Float64,
                 if junction !== nothing
                     merger, parent = junction
                     push!(path, (m,l,merger))
-                    tied = get_message_ties(parent)
-                    add_branches!(merger, tied, m, path, path_splits)
+                    add_branches!(merger, get_message_ties(parent), m, path, path_splits)
                     break
                 end
-                unresolved = true
-            end
-            junction !== nothing && break
-            if unresolved == true
                 stop = "unresolved_merger"
-                break
             end
         end
         # continue through each merger before taking the next branch at a split
