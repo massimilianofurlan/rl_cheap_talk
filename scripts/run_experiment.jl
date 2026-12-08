@@ -26,6 +26,9 @@ function parse_commandline()
             help = "run the deterministic simulation"
             dest_name = "det"
             action = :store_true
+        "--save_visits"
+            help = "flag to save visit counts"
+            action = :store_true
         "--n_states", "-n"
             arg_type = Int64
             help = "number of states of the world"
@@ -80,6 +83,7 @@ const distr = config["dist"]
 const out_dir = config["out_dir"]
 const config_section = config["config"]
 const det = config["det"] ? ["--det"] : String[]
+const save_visits = config["save_visits"] ? ["--save_visits"] : String[]
 
 for bias in set_biases
     # cycle over bias
@@ -87,7 +91,7 @@ for bias in set_biases
 	print("b = ", bias, "\t| ")
 	run(`julia --check-bounds=no --threads=$n_cpus main.jl
 	            -n=$n_states -m=$n_messages -a=$n_actions -b=$bias -N=$n_simulations -l=$loss -d=$distr 
-					-o=$out_dir -c=$config_section -r -q $det`
+					-o=$out_dir -c=$config_section -r -q $det $save_visits`
 		)
     end_time = time()
     println(round(end_time - start_time, digits=1),"sec")

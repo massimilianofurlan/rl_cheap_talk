@@ -21,6 +21,7 @@ const quiet = config["quiet"]
 const save_ = config["save"]
 const deterministic = config["deterministic"]
 const raw = config["raw"]
+const save_visits = config["save_visits"]
 
 # redirect output to devnull if quiet mode
 redirect_stdout(quiet ? devnull : stdout)
@@ -107,6 +108,7 @@ function main()
     Q_s = Array{Float32,3}(undef, n_states, n_messages, n_simulations);
     Q_r = Array{Float32,3}(undef, n_messages, n_actions, n_simulations);
     n_episodes = Array{Int64,1}(undef, n_simulations);
+    n_visits = Array{Int64,4}(undef, n_states, n_messages, n_actions, n_simulations);
 
     rngs = [MersenneTwister(z) for z in 1:n_simulations]
     progress = Progress(n_simulations, color=:white, showspeed=true)
@@ -118,12 +120,12 @@ function main()
         # initialize Q-matrices
         Q0_s, Q0_r = init_agents(rng)
         # run simulation
-        Q_s[:,:,z], Q_r[:,:,z], n_episodes[z] = run_simulation(Q0_s, Q0_r, rng=rng);
+        Q_s[:,:,z], Q_r[:,:,z], n_episodes[z], n_visits[:,:,:,z] = run_simulation(Q0_s, Q0_r, rng=rng);
         quiet || next!(progress)
     end
 
     println(stdout, "analyzing outcomes...") 
-    @time results = convergence_analysis(Q_s, Q_r, n_episodes); 
+    @time results = convergence_analysis(Q_s, Q_r, n_episodes, n_visits);
 
     println(stdout, "computing statistics...") 
     @time statistics = compute_statistics(set_nash, results)

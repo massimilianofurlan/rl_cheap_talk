@@ -64,6 +64,9 @@ function parse_commandline()
         "--raw", "-r"
             help = "flag to exclusively run simulations and collect raw output"
             action = :store_true
+        "--save_visits"
+            help = "flag to save visit counts"
+            action = :store_true
         "--out_dir", "-o"
             arg_type = String
             help = "output directory name"

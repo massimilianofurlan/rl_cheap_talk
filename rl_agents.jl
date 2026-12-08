@@ -3,25 +3,28 @@
 
 function run_stochastic(Q_s::Array{Float32,2}, Q_r::Array{Float32,2}; rng::MersenneTwister=MersenneTwister())
     # main function, runs simulation and returns Q matrices of the agents 
-    policy_s, policy_r = get_policy(Q_s, expl0_s), get_policy(Q_r, expl0_r) # initialize policies
-    policy_s_, policy_r_ = copy(policy_s), copy(policy_r)                   # copy of agents policies to asess convergence
-    n_r, n_s = 0, 0                                                         # n_s, s_r count episodes w/ similar policy
+    n_visits = zeros(Int64, n_states, n_messages, n_actions)                    # initialize visit counts
+    policy_s, policy_r = get_policy(Q_s, expl0_s), get_policy(Q_r, expl0_r)     # initialize policies
+    policy_s_, policy_r_ = copy(policy_s), copy(policy_r)                       # copy of agents policies to asess convergence
+    n_r, n_s = 0, 0                                                             # n_s, s_r count episodes w/ similar policy
     for ep in 1:n_max_episodes
-        t = sample_(rng, p_t)                                               # draw state of the world from prior
-        m = get_action(policy_s, Q_s, expl_s[ep], t, rng)                   # update policy and get action of sender
-        a = get_action(policy_r, Q_r, expl_r[ep], m, rng)                   # update policy and get action of receiver
-        reward_s, reward_r = reward_matrix_s[a,t], reward_matrix_r[a,t]     # get utilities
-        Q_s = update_q(Q_s, t, m, reward_s, alpha_s)                        # update Q-matrix of sender
-        Q_r = update_q(Q_r, m, a, reward_r, alpha_r)                        # update Q-matrix of receiver
-        n_s = is_approx_unchanged(policy_s, policy_s_, n_s)                 # if policy approx unchanged increment else reset
-        n_r = is_approx_unchanged(policy_r, policy_r_, n_r)                 # if policy approx unchanged increment else reset
-        min(n_s, n_r) == convergence_threshold && return Q_s, Q_r, ep       # break if policies have converged   
+        t = sample_(rng, p_t)                                                   # draw state of the world from prior
+        m = get_action(policy_s, Q_s, expl_s[ep], t, rng)                       # update policy and get action of sender
+        a = get_action(policy_r, Q_r, expl_r[ep], m, rng)                       # update policy and get action of receiver
+        n_visits[t, m, a] += 1                                                  # increment visit count for (t,m,a)
+        reward_s, reward_r = reward_matrix_s[a,t], reward_matrix_r[a,t]         # get utilities
+        Q_s = update_q(Q_s, t, m, reward_s, alpha_s)                            # update Q-matrix of sender
+        Q_r = update_q(Q_r, m, a, reward_r, alpha_r)                            # update Q-matrix of receiver
+        n_s = is_approx_unchanged(policy_s, policy_s_, n_s)                     # if policy approx unchanged increment else reset
+        n_r = is_approx_unchanged(policy_r, policy_r_, n_r)                     # if policy approx unchanged increment else reset
+        min(n_s, n_r) == convergence_threshold && return Q_s, Q_r, ep, n_visits # break if policies have converged
     end
-    return Q_s, Q_r, n_max_episodes
+    return Q_s, Q_r, n_max_episodes, n_visits
 end
 
 function run_deterministic(Q_s::Array{Float32,2}, Q_r::Array{Float32,2}; rng=nothing)
     # run expected updates and return Q matrices of the agents
+    n_visits = zeros(Int64, n_states, n_messages, n_actions)
     policy_s, policy_r = get_policy(Q_s, expl0_s), get_policy(Q_r, expl0_r)
     policy_s_, policy_r_ = copy(policy_s), copy(policy_r)
     n_r, n_s = 0, 0
@@ -32,9 +35,9 @@ function run_deterministic(Q_s::Array{Float32,2}, Q_r::Array{Float32,2}; rng=not
         Q_r = expected_update_q_r(Q_r, policy_s, policy_r)
         n_s = is_approx_unchanged(policy_s, policy_s_, n_s)
         n_r = is_approx_unchanged(policy_r, policy_r_, n_r)
-        min(n_s, n_r) == convergence_threshold && return Q_s, Q_r, ep
+        min(n_s, n_r) == convergence_threshold && return Q_s, Q_r, ep, n_visits
     end
-    return Q_s, Q_r, n_max_episodes
+    return Q_s, Q_r, n_max_episodes, n_visits
 end
 
 function is_approx_unchanged(policy::Array{Float32,2}, policy_::Array{Float32,2}, n::Int64)
