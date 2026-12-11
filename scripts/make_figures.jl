@@ -279,9 +279,6 @@ pl_max_mass_on_suboptim_r = plot_eq_bound!(pl_max_mass_on_suboptim_r,posterior_m
 # ABSOLUTE ERROR AND MAXIMUM MASS ON SUBOTPIMAL (GROUP)
 pl_optimization_errors = @pgf GroupPlot({group_style={group_size="2 by 2",raw"horizontal sep = 50pt, vertical sep = 60pt"},}, pl_max_mass_on_suboptim_s, pl_max_mass_on_suboptim_r, pl_absolute_error_s, pl_absolute_error_r);
 
-# MAXIMUM MASS ON SUBOPTIMAL (GROUP)
-pl_max_mass_on_suboptim = @pgf GroupPlot({group_style={group_size="2 by 1", raw"horizontal sep = 50pt"},}, pl_max_mass_on_suboptim_s, pl_max_mass_on_suboptim_r);
-
 
 # IS GAMMA NASH
 pl_is_gamma_nash = plot_avg(is_gamma_nash;
@@ -466,7 +463,6 @@ plots = [
        	("state_action_distribution_learned_vs_equilibria", pl_state_action_distribution_learned_vs_equilibria),
        	("policy_profiles_learned_sample", pl_policy_profiles_learned_sample),
     	("optimization_errors", pl_optimization_errors),
-    	("max_mass_on_suboptim", pl_max_mass_on_suboptim),
     	("frequency_nash", pl_frequency_nash),
     	("is_partitional", pl_is_partitional),
     	("n_episodes", pl_n_episodes),

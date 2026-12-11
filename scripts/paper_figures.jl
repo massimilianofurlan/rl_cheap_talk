@@ -1,6 +1,7 @@
 # builds the paper figures, at fixed cm sizes, into paper_figures/. reuses make_figures
 # (make_figures.jl) for the per-directory figures, make_grid_figures for the (alpha,lambda) grid,
 # and make_policy_s_dist for the baseline comparison between stochastic and deterministic dynamics.
+# also writes the eps-greedy table (frequency of gamma nash by bias interval) as a .tex table.
 # reads existing out_*/ data, run make_all_figures.sh if stale
 # usage (from the rl_cheap_talk dir): julia --threads 8 scripts/paper_figures.jl [OUTDIR | -o OUTDIR]
 #   e.g. -o ../revision/figures writes the tikz into the figures directory (default: paper_figures/)
@@ -261,9 +262,9 @@ const FIG_DIR    = parse_outdir(ARGS, "paper_figures")               # tikz + pd
 const PDF_DIR    = joinpath(FIG_DIR, "pdf")
 
 # heights (fractional unit; x10 -> cm)
-const H_MAIN  = 0.35         # 3.5000 cm  (baseline and eps-greedy expected_rewards, posterior_mean_variance_modal)
+const H_MAIN  = 0.35         # 3.5000 cm  (baseline expected_rewards, posterior_mean_variance_modal)
 const H_ROB   = 0.2625       # 2.6250 cm  (robustness expected_rewards panels)
-const H_ERROR = 0.35 * ratio / 2   # 2.8316 cm  (optimization_errors and max_mass_on_suboptim panels; = width/2)
+const H_ERROR = 0.35 * ratio / 2   # 2.8316 cm  (optimization_errors 2x2 panels; = width/2)
 
 # the single parameter sub-directory inside an out_* directory (what read_data expects)
 function data_subdir(out_dir)
@@ -332,16 +333,6 @@ for (out, paper_name) in robustness
 		names = Dict("expected_rewards" => paper_name))
 end
 
-# ---- eps-greedy figures (from out_eps_greedy) ----
-println("\n[paper figures] eps-greedy (out_eps_greedy)")
-make_figures(data_subdir(joinpath(ROOT, "out_eps_greedy"));
-	step_bias = STEP_BIAS, main_height = H_MAIN, error_height = H_ERROR, expected_hsep = "72pt",
-	save_dir = FIG_DIR, pdf_dir = PDF_DIR,
-	names = Dict(
-		"expected_rewards"     => "expected_rewards_eps_greedy",
-		"max_mass_on_suboptim" => "max_mass_on_suboptim_eps_greedy",
-	))
-
 # ---- grids (from out_grid_search) ----
 # grid panel sizes: 3x3 panel 4.3147cm x 2.6667cm ; 5x5 panel 2.5cm x 1.25cm
 println("\n[paper figures] grids (out_grid_search)")
@@ -353,5 +344,49 @@ make_grid_figures(joinpath(ROOT, "out_grid_search");
 		"grid_posterior_mean_variance" => "grid_posterior_mean_variance",
 		"grid_frequency_nash"          => "grid_frequency_nash",
 	))
+
+# ---- eps-greedy table (from out_basecase and out_eps_greedy_alpha_*) ----
+println("\n[paper figures] eps-greedy table (out_basecase, out_eps_greedy_alpha_*)")
+set_biases = collect(0.00f0:STEP_BIAS:0.5f0)
+# rows: exploration method, alpha, data
+table_rows = [("Softmax (baseline)", 0.1, data_sto)]
+for alpha in [0.1, 0.01, 0.005, 0.001]
+	_, data_eps = read_data(data_subdir(joinpath(ROOT, "out_eps_greedy_alpha_$alpha")))
+	push!(table_rows, (raw"$\varepsilon$-greedy", alpha, data_eps))
+end
+# columns: b = 0, then bias intervals (lo, hi]
+bias_lo = [0.0f0, 0.1f0, 0.2f0, 0.3f0, 0.4f0]
+bias_hi = [0.1f0, 0.2f0, 0.3f0, 0.4f0, 0.5f0]
+lines = [raw"""
+\begin{table}[H]
+    \centering
+    \rev{\begin{tabular}{cccccccc}
+        \toprule
+        & & \multicolumn{6}{c}{$b$} \\
+        \cmidrule(lr){3-8}
+        Exploration method & $\alpha$ & $0.0$ & $(0.0, 0.1]$ & $(0.1, 0.2]$ & $(0.2, 0.3]$ & $(0.3, 0.4]$ & $(0.4, 0.5]$ \\
+        \midrule"""]
+for (method, alpha, data) in table_rows
+	is_gamma_nash = cat(data["max_max_mass_on_suboptim"]...,dims=2) .< 1f-2
+	line = string("        ", method, raw" & $", @sprintf("%.3f", alpha), raw"$")
+	# frequency of gamma nash at b = 0
+	freq_nash = mean(is_gamma_nash[:, set_biases .== 0.0f0])
+	line = string(line, raw" & $", @sprintf("%.2f", freq_nash), raw"$")
+	# frequency of gamma nash over the runs with bias in each interval
+	for k in 1:length(bias_lo)
+		freq_nash = mean(is_gamma_nash[:, bias_lo[k] .< set_biases .<= bias_hi[k]])
+		line = string(line, raw" & $", @sprintf("%.2f", freq_nash), raw"$")
+	end
+	push!(lines, string(line, " \\\\"))
+	method == "Softmax (baseline)" && push!(lines, raw"        \midrule")
+end
+push!(lines, raw"""        \bottomrule
+    \end{tabular}}
+    \caption{\rev{Frequency of simulations in which both agents place less than $0.01$ probability mass on suboptimal actions across all states, averaged across bias levels in each interval ($1000$ simulations per bias).}}
+    \label{tab:eps-greedy}
+\end{table}""")
+open(joinpath(FIG_DIR, "frequency_nash_eps_greedy.tex"), "w") do file
+	write(file, join(lines, "\n"))
+end
 
 println("\n[paper figures] done -> $FIG_DIR")
