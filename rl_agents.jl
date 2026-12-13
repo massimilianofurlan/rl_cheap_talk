@@ -175,21 +175,6 @@ function gen_reward_matrix()
     return reward_matrix_s, reward_matrix_r
 end
 
-# communication channel
-#=
-function get_signal(m::Int64, rng::MersenneTwister)
-    # get signal via noisy channel (TODO: transition probability, or use sample_())
-    if noise == 0.0 || rand(rng) > noise
-        # message is transmitted correctly with probability 1-noise
-        return m
-    else
-        # message is transmitted incorrectly with probability noise
-        m_ = rand(rng, 1:n_messages - 1)
-        return m_ >= m ? m_ + 1 : m_
-    end
-end
-=#
-
 # prior distribution
 
 function gen_distribution()
