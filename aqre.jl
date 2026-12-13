@@ -24,23 +24,26 @@
 
 # AQRE branches searched
 # forward: start from babbling at τ = 0.5 (the only AQRE there), follow all branches through all bifurcation points found
-# no branch leaves babbling above τ = 0.5 (on babbling 1 - 4 V(t) V(a|m)/τ^2 > 0 for τ > sqrt(V(t)) <= 0.5)
-# backward: start from each monotone partitional Nash equilibrium at the largest τ where its posterior means are an AQRE (aqre_tol), follow towards higher τ
-# a trace stops at a Nash equilibrium as τ -> 0, where tied messages meet, at τ = 0.5, back at its first point, or fails
-# Nash equilibrium: max regret (largest ex-ante gain from a unilateral deviation) <= regret_tol * payoff range
-# limit: partition index of a Nash end (get_partition in analysis.jl, 0 if not partitional)
-# failed trace moving to lower τ: last point is a Nash end if max regret <= failed_regret_tol * payoff range or if γ-nash (gtol, as in analysis.jl), otherwise failure is recorded and the end has no limit
+# between messages the receiver policies and the posteriors are exponential tilts w/ slopes 2 Δμ/τ and 2 ΔE[a]/τ
+# since dE/dslope = V <= 1/4 (strict for actions), |Δμ_hat| < |Δμ|/(4 τ^2) for Δμ != 0
+# backward: start near each monotone partitional Nash equilibrium w/ strict preferences across cells, follow towards higher τ
+# a trace stops at an approximate Nash equilibrium, when distinct posterior means coincide, at τ = 0.5, back at its first point, or fails
+# approximate Nash: max interim regret (sender in each state, receiver after each message) <= regret_tol * payoff range
+# stop at an approximate Nash equilibrium if the AQRE residual is <= min(regret_tol * payoff range / 2, 2 τ logit_tol)
+# failed trace moving to lower τ: accept the last point as a Nash end if it is a γ-nash (gtol) and the AQRE residual is <= aqre_tol
+# to establish a Nash limit in either search require AQRE residual <= aqre_tol and contraction of μ_hat around the cell means for all lower τ
+# the backward search uses all messages, so it may miss limits w/ off-path messages
 # warning: branches not connected to babbling whose ends are all non-partitional equilibria are not found
-# warning: branches crossing where only the orientation changes sign are not followed (recorded as failure)
+# warning: an unresolved orientation change stops the trace at the last accepted point
 
-# continuation (both figures), step h <= step_size (default 0.0005)
+# continuation (both figures), step h <= step_size (default 0.00025)
 # predictor: y_pred = y + h v, v unit tangent at y with v' v_previous > 0
 # corrector: Newton steps to y_new with G(y_new) = 0 and v' (y_new - y_pred) = 0
-# reject step if contraction rate of the Newton steps > max_contraction, then h <- h / max_decel (fails if h < min_step_size)
+# reject step if a Newton step is longer than h or the contraction rate > max_contraction, then h <- h / max_decel (fails if h < min_step_size)
 # after an accepted step h grows by up to max_decel (at most step_size)
 
-# bifurcation points: sign change of a test function between consecutive points (zero if within test_tol)
-# orientation: det [J; v'], J Jacobian of G
+# orientation: sign of det [J; v'], J Jacobian of G. reduce h if the orientation changes unless two posterior means coincide
+# bifurcation points: sign change of a test function (compare signs outside test_tol for symmetric and reflection)
 # symmetric: 1 - 4 V(t|m) V(a|m) / τ^2 for messages m, l w/ equal means (zero where they can separate)
 # asymmetric: μ_l - μ_m for messages m, l w/ distinct means
 # reflection (b = 0, profile symmetric around 1/2): det(I - B' dμ_hat/dμ B), B basis of the directions that keep ties and break the symmetry
@@ -52,15 +55,18 @@
 
 # AQRE branches figure (aqre_branches.pdf)
 # all branches found, drawn for τ in [10^-2.5, 0.5]
-# lighter: branch has a τ -> 0 limit and no limit is a monotone partitional Nash equilibrium
-# dashed: failed trace w/ no limit at its end
+# lighter: at least one Nash end, none matching a monotone partition w/ strict preferences across cells
+# dashed: failed trace unless the last point is accepted as a γ-nash
 # orange: mean informativeness across learning runs (10th and 90th percentiles)
 # aqre_branches_computed.pdf: same branches as computed (no window)
 
 # AQRE paths to the principal branch (reachability.pdf)
-# connected: forward search reaches the equilibrium as τ -> 0 or backward search from it reaches babbling
-# no path found: not connected, both searches finish w/out failures
-# unresolved: not connected, some step failed (including bifurcation points not followed)
+# connected: babbling or a path between babbling and an AQRE satisfying the contraction condition for the partition
+# approximate_only: the forward search matches the partition at a Nash end but the connection remains unresolved
+# no_aqre_limit: some sender type does not strictly prefer its own cell
+# no_path_found: no match, both searches finish w/out failures
+# unresolved: no match, some step failed (including bifurcation points not followed)
+# record the temperature, AQRE residual, max regret (ex-ante and interim) and contraction check for each Nash end
 
 using NonlinearSolve
 using ArgParse
@@ -113,7 +119,7 @@ function parse_commandline()
         "--step_size"
             arg_type = Float64
             help = "largest step of the traces in y = (μ, log τ), for both figures"
-            default = 0.0005
+            default = 0.00025
             range_tester = x -> x > 0
         "--in_dir", "-i"
             help = "directory containing the simulation runs (default: out_<n_states>states)"
@@ -137,7 +143,7 @@ const temp_max = 0.5
 
 # tolerances for AQRE
 const corrector_tol = 1e-10     # tolerance on convergence of the corrector (length of a Newton step)
-const aqre_tol = 1e-10          # tolerance on AQRE (max_m |μ_m - μ_hat_m(μ,τ)| <= aqre_tol)
+const aqre_tol = 1e-10          # tolerance on AQRE (branch starts, bifurcation points, failed traces and Nash limit checks)
 const equal_tol = 1e-8          # tolerance on equality (posterior means, symmetry around 1/2, babbling, bifurcation points)
 const test_tol = 1e-8           # tolerance on zeros of test functions
 const solver_tol = 1e-12        # absolute tolerance of the trust region solver of the bifurcation points
@@ -149,9 +155,9 @@ const max_contraction = 0.6     # maximum contraction rate of the corrector (ste
 const contraction_eta = 0.1     # offset avoiding cancellation in the contraction rate
 const max_corrector_iter = 100  # Newton steps allowed per predictor step
 const min_step_size = 1e-8      # minimum step size (trace fails if below)
-const regret_tol = 1e-8         # tolerance on Nash (max regret <= regret_tol * payoff range)
-const failed_regret_tol = 1e-5  # tolerance on Nash at the last point of a failed trace (max regret <= failed_regret_tol * payoff range)
-const gtol = 1f-5               # tolerance on gamma-nash at the last point of a failed trace (gamma < gtol, as in main.jl)
+const regret_tol = 1e-6         # tolerance on Nash (max interim regret <= regret_tol * payoff range)
+const logit_tol = 1e-3          # tolerance on the receiver's logit response at a Nash end (total variation)
+const gtol = 1f-5               # tolerance on gamma-nash at the last point of a failed trace (gamma < gtol)
 
 # game settings
 const T = collect(0:1f0/(n_states-1):1)
@@ -232,9 +238,10 @@ function get_aqre_policies(point::Array{Float64,1}; policy_s = zeros(n_states,n_
     return policy_s, policy_r, posterior, mean_hat
 end
 
-function get_aqre_residual(point::Array{Float64,1}; buffers...)
+get_aqre_policy_s(point::Array{Float64,1}) = Float32.(first(get_aqre_policies(point)))     # for analysis.jl
+
+function get_aqre_residual(point::Array{Float64,1}, mean_hat::Array{Float64,1} = last(get_aqre_policies(point)))
     # max_m |μ_m - μ_hat_m(μ,τ)|, zero at an AQRE
-    _, _, _, mean_hat = get_aqre_policies(point; buffers...)
     return maximum(m -> abs(point[m] - mean_hat[m]), 1:n_messages)
 end
 
@@ -288,9 +295,8 @@ function get_aqre_projection(posterior_mean::Array{Float64,1})
     return projection
 end
 
-function get_branch_residual(point::Array{Float64,1}, projection::Array{Float64,2}; residual = zeros(n_messages), buffers...)
+function get_branch_residual(point::Array{Float64,1}, projection::Array{Float64,2}, mean_hat::Array{Float64,1}; residual = zeros(n_messages))
     # G(μ,τ) = μ - E[t] - P(μ_hat(μ,τ) - E[t]), zero at the AQRE of the branch with projection P
-    _, _, _, mean_hat = get_aqre_policies(point; buffers...)
     prior_mean = aqre_p_t'aqre_T
     for m in 1:n_messages
         residual[m] = point[m] - prior_mean
@@ -318,7 +324,7 @@ function get_aqre_corrector(projection::Array{Float64,2})
     buffers = (policy_s = zeros(n_states,n_messages), policy_r = zeros(n_messages,n_actions), posterior = zeros(n_messages,n_states), mean_hat = zeros(n_messages))
     jacobian, residual, step, dmean_hat = zeros(n_messages+1,n_messages+1), zeros(n_messages+1), zeros(n_messages+1), zeros(n_messages,n_messages+1)
 
-    function correct(guess::Array{Float64,1}, direction::Array{Float64,1})
+    function correct(guess::Array{Float64,1}, direction::Array{Float64,1}, max_distance::Float64 = Inf)
         point = copy(guess)
         decel, previous_distance = 1 / max_decel, 0.0
         for iter in 1:max_corrector_iter
@@ -326,11 +332,13 @@ function get_aqre_corrector(projection::Array{Float64,2})
             jacobian[end,:] .= direction
             factors = lu!(jacobian, check = false)
             issuccess(factors) || return point, false, max_decel
-            get_branch_residual(point, projection; residual = view(residual,1:n_messages), buffers...)
+            # μ_hat already computed for the Jacobian
+            get_branch_residual(point, projection, buffers.mean_hat; residual = view(residual,1:n_messages))
             residual[end] = sum(direction[j] * (point[j] - guess[j]) for j in eachindex(point))
             ldiv!(step, factors, residual)
-            point .-= step
             distance = norm(step)
+            distance <= max_distance || return point, false, max_decel
+            point .-= step
             if iter >= 2
                 contraction = distance / (previous_distance + corrector_tol * contraction_eta)
                 contraction > max_contraction && return point, false, max_decel
@@ -346,7 +354,6 @@ end
 
 function get_test_functions(projection::Array{Float64,2})
     # test functions that are zero where another branch meets the branch with projection P, each with the messages involved
-    # orientation: det [J; v'], with J the Jacobian of G and v the tangent
     # symmetric: 1 - d(μ_hat_l - μ_hat_m)/d(μ_l - μ_m) for messages with the same posterior mean, zero where they can separate
     # asymmetric: μ_l - μ_m for messages with distinct posterior means
     # reflection (b = 0, P keeps profiles symmetric around 1/2): det(I - B' dμ_hat/dμ B), with B an orthonormal basis of the directions
@@ -362,7 +369,7 @@ function get_test_functions(projection::Array{Float64,2})
         r > 0 && push!(reflection, ("reflection", svd(breaking).U[:,1:r]))
     end
     # declared element types avoid allocations at every step
-    return Union{Tuple{String,Array{Int64,1}},Tuple{String,Array{Float64,2}}}[("orientation", Int[]); asymmetric; symmetric; reflection]
+    return Union{Tuple{String,Array{Int64,1}},Tuple{String,Array{Float64,2}}}[asymmetric; symmetric; reflection]
 end
 
 function get_aqre_tangent(point::Array{Float64,1}, projection::Array{Float64,2}, previous_tangent::Array{Float64,1}, test_functions;
@@ -373,78 +380,110 @@ function get_aqre_tangent(point::Array{Float64,1}, projection::Array{Float64,2},
     jacobian[end,:] .= previous_tangent
     factors = lu!(jacobian, check = false)
     test_values = map(test_functions) do (kind, messages)
-        kind == "orientation" && return det(factors)
         kind == "reflection" && return det(I - messages' * view(dmean_hat,:,1:n_messages) * messages)
         m, l = messages
         return kind == "symmetric" ? 1 - dmean_hat[m,m] + dmean_hat[m,l] : point[l] - point[m]
     end
-    # returns nothing if [J; v_previous'] is singular (no tangent)
-    return (issuccess(factors) ? normalize(factors \ temp_direction) : nothing), test_values
+    # no tangent if [J; v_previous'] is singular
+    tangent = issuccess(factors) ? normalize(factors \ temp_direction) : nothing
+    return tangent, test_values, last(logabsdet(factors))
 end
 
-function get_sign_change(kind::String, previous::Float64, next::Float64)
-    # weight on the next point at which a test function reaches zero by linear interpolation
-    # check if sign changes (not if both values are within test_tol of zero)
-    is_sign_change = previous * next <= 0 && max(abs(previous), abs(next)) > test_tol
-    # check if two posterior means meet w/out sign change (difference ends within equal_tol of zero)
-    is_sign_change = is_sign_change || (kind == "asymmetric" && abs(next) <= equal_tol < abs(previous))
-    return is_sign_change ? min(previous / (previous - next), 1.0) : nothing
+function get_sign_change!(signs, brackets, i::Int, step::Int, previous::Float64, next::Float64)
+    # interpolate between consecutive points bracketing zero
+    if previous < 0 <= next || previous > 0 >= next
+        brackets[i] = (step, previous / (previous - next))
+    end
+    # compare signs outside test_tol
+    abs(next) <= test_tol && return nothing
+    changed = signs[i] * next < 0
+    signs[i] = sign(next)
+    return changed ? brackets[i] : nothing
 end
 
 function trace_aqre(point::Array{Float64,1}, projection::Array{Float64,2}; lower_temp = 0.0, step_size,
-                    stop_at_symmetric_branch = false, direction = temp_direction, terminate = (y, y_next) -> false)
-    # trace branch from y in given direction, stops outside [lower_temp, temp_max] or if terminate(y, y_next)
-    # returns points, stop reason and bifurcations (kind, messages, y_previous, y_next, weight on y_next)
+                    direction = temp_direction, stop_at_symmetric_branch = false, stop_at_nash = false)
+    # trace branch from y in given direction for τ in [lower_temp, temp_max]
+    # returns points, stop reason and bifurcations (kind, messages, step i, weight on point i+1)
     correct = get_aqre_corrector(projection)
     max_step_size = step_size
     test_functions = get_test_functions(projection)
     buffers = (jacobian = zeros(n_messages+1,n_messages+1), dmean_hat = zeros(n_messages,n_messages+1), policy_s = zeros(n_states,n_messages),
                policy_r = zeros(n_messages,n_actions), posterior = zeros(n_messages,n_states), mean_hat = zeros(n_messages))
     points, bifurcations = [point], []
-    tangent, test_values = get_aqre_tangent(point, projection, direction, test_functions; buffers...)
-    # ignore test functions that are zero at the first point (trace starts from a bifurcation point)
-    test_values[abs.(test_values) .<= test_tol] .= NaN
+    tangent, test_values, orientation = get_aqre_tangent(point, projection, direction, test_functions; buffers...)
+    # a trace may start at a bifurcation point
+    signs = [abs(x) > test_tol ? sign(x) : 0.0 for x in test_values]
+    brackets = fill((0,0.0), length(test_functions))
+    meetings = Int[]
     while true
         tangent === nothing && return points, "singular_tangent", bifurcations
-        next_point, accepted, decel = correct(point + step_size * tangent, tangent)
+        next_point, accepted, decel = correct(point + step_size * tangent, tangent, step_size)
         log_temp = clamp(next_point[end], log(lower_temp), log(temp_max))
         at_limit = accepted && log_temp != next_point[end]
         if at_limit == true
             # solve at the temperature limit crossed by this step
             weight = (log_temp - point[end]) / (next_point[end] - point[end])
-            next_point, accepted, _ = correct(point + weight * (next_point - point), temp_direction)
+            next_point, accepted, _ = correct(point + weight * (next_point - point), temp_direction, step_size)
         end
         if accepted == false
             step_size /= max_decel
             step_size >= min_step_size || return points, "step_too_small", bifurcations
             continue
         end
-        next_tangent, next_test_values = get_aqre_tangent(next_point, projection, tangent, test_functions; buffers...)
-        sign_changes = []
-        for (i,(kind,messages)) in enumerate(test_functions)
-            weight = get_sign_change(kind, test_values[i], next_test_values[i])
-            weight === nothing || push!(sign_changes, (kind, messages, point, next_point, weight))
+        next_tangent, next_test_values, next_orientation = get_aqre_tangent(next_point, projection, tangent, test_functions; buffers...)
+        # distinct posterior means can meet w/out changing order
+        empty!(meetings)
+        for (i,(kind,_)) in enumerate(test_functions)
+            kind == "asymmetric" || continue
+            previous, next = test_values[i], next_test_values[i]
+            abs(previous) > equal_tol && (abs(next) <= equal_tol || previous * next < 0) && push!(meetings, i)
         end
-        tied_messages = [m for (kind, messages) in sign_changes if kind == "asymmetric" for m in messages]
+        # if the orientation changes, use the step only to locate where two posterior means coincide
+        at_meeting = stop_at_symmetric_branch && !isempty(meetings)
+        if next_orientation != orientation && !at_meeting
+            step_size /= max_decel
+            step_size >= min_step_size || return points, "unresolved_orientation", bifurcations
+            continue
+        end
+        for (i,(kind,messages)) in enumerate(test_functions)
+            previous, next = test_values[i], next_test_values[i]
+            if kind == "asymmetric"
+                i in meetings || continue
+                step, weight = length(points), min(previous / (previous - next), 1.0)
+            else
+                change = get_sign_change!(signs, brackets, i, length(points), previous, next)
+                change === nothing && continue
+                step, weight = change
+                if step == length(points)
+                    next_orientation != orientation && continue
+                    # leave splits of messages meeting in this step to the symmetric branch
+                    kind == "symmetric" && any(j -> messages[1] in test_functions[j][2], meetings) && continue
+                end
+            end
+            push!(bifurcations, (kind, messages, step, weight))
+        end
         push!(points, next_point)
-        # drop symmetric sign changes of messages that meet in this step (left to the symmetric branch)
-        append!(bifurcations, filter(((kind, messages),) -> kind != "symmetric" || !(messages[1] in tied_messages), sign_changes))
+        at_meeting && return points, "symmetric_branch", bifurcations
         at_limit && return points, "temperature_limit", bifurcations
-        terminate(point, next_point) && return points, "nash_equilibrium", bifurcations
-        stop_at_symmetric_branch && !isempty(tied_messages) && return points, "symmetric_branch", bifurcations
+        # policies and μ_hat at y_next already computed for the tangent
+        if stop_at_nash && next_point[end] < point[end] && is_approximate_nash(buffers.policy_s, buffers.policy_r, buffers.mean_hat)
+            # w/ AQRE residual r, errors in the receiver's payoff differences and logit policy (total variation) are <= 2r and r/(2τ)
+            tol = min(regret_tol * get_payoff_range() / 2, 2 * exp(next_point[end]) * logit_tol)
+            get_aqre_residual(next_point, buffers.mean_hat) <= tol && return points, "approximate_nash", bifurcations
+        end
         # stop if back at the first point (closed curve)
         length(points) > 2 && norm(next_point - first(points)) <= step_size && return points, "closed_curve", bifurcations
-        point, tangent, test_values = next_point, next_tangent, next_test_values
+        point, tangent, test_values, orientation = next_point, next_tangent, next_test_values, next_orientation
         step_size = min(step_size / decel, max_step_size)
     end
 end
 
 # limits of the branches as τ -> 0
 
-function get_max_regret(point::Array{Float64,1}; buffers...)
-    # largest ex-ante gain of a player from a unilateral deviation (max regret, absolute error in analysis.jl)
-    policy_s, policy_r, posterior, _ = get_aqre_policies(point; buffers...)
-    regret_s, regret_r = 0.0, 0.0
+function get_regrets(policy_s::Array{Float64,2}, policy_r::Array{Float64,2}, mean_hat::Array{Float64,1})
+    # largest ex-ante gain of a player (absolute error in analysis.jl) and largest interim gain at any information set
+    regret_s, regret_r, max_interim_regret = 0.0, 0.0, 0.0
     for t in 1:n_states
         # optimal expected payoff and expected payoff of the sender in state t
         optimal_expected_payoff, expected_payoff = -Inf, 0.0
@@ -454,40 +493,35 @@ function get_max_regret(point::Array{Float64,1}; buffers...)
             optimal_expected_payoff = max(optimal_expected_payoff, action_value)
             expected_payoff += policy_s[t,m] * action_value
         end
-        regret_s += aqre_p_t[t] * (optimal_expected_payoff - expected_payoff)
+        gain = optimal_expected_payoff - expected_payoff
+        regret_s += aqre_p_t[t] * gain
+        max_interim_regret = max(max_interim_regret, gain)
     end
     for m in 1:n_messages
-        # optimal expected payoff and expected payoff of the receiver after message m, weighted by the probability of m
+        # optimal expected payoff and expected payoff of the receiver after message m
         optimal_expected_payoff, expected_payoff = -Inf, 0.0
         for a in 1:n_actions
-            # true action value q_R(m,a)
-            action_value = -sum(posterior[m,t] * abs2(aqre_A[a] - aqre_T[t]) for t in 1:n_states)
+            # V(t|m) cancels in the receiver's regret
+            action_value = -abs2(aqre_A[a] - mean_hat[m])
             optimal_expected_payoff = max(optimal_expected_payoff, action_value)
             expected_payoff += policy_r[m,a] * action_value
         end
-        regret_r += sum(aqre_p_t[t] * policy_s[t,m] for t in 1:n_states) * (optimal_expected_payoff - expected_payoff)
+        gain = optimal_expected_payoff - expected_payoff
+        regret_r += sum(aqre_p_t[t] * policy_s[t,m] for t in 1:n_states) * gain
+        max_interim_regret = max(max_interim_regret, gain)
     end
-    return max(regret_s, regret_r)
+    return max(regret_s, regret_r), max_interim_regret
 end
 
-function get_payoff_range()
-    # largest minus smallest payoff of the game, the scale of regret_tol
-    payoffs = vcat(vec(aqre_reward_matrix_s), [-abs2(a - t) for a in aqre_A for t in aqre_T])
-    return maximum(payoffs) - minimum(payoffs)
+get_payoff_range() = (1 + abs(aqre_bias))^2
+
+function is_approximate_nash(policy_s::Array{Float64,2}, policy_r::Array{Float64,2}, mean_hat::Array{Float64,1})
+    _, max_interim_regret = get_regrets(policy_s, policy_r, mean_hat)
+    return max_interim_regret <= regret_tol * get_payoff_range()
 end
 
-function get_nash_end_test()
-    # returns is_nash_end(y, y_next): true if trace moves to lower τ and y_next is a Nash equilibrium
-    max_regret = regret_tol * get_payoff_range()
-    buffers = (policy_s = zeros(n_states,n_messages), policy_r = zeros(n_messages,n_actions), posterior = zeros(n_messages,n_states), mean_hat = zeros(n_messages))
-    is_nash_end(point, next_point) = next_point[end] < point[end] && get_max_regret(next_point; buffers...) <= max_regret
-    return is_nash_end
-end
-
-function is_nash_at_failure(point::Array{Float64,1})
-    # check if last point of a failed trace is a Nash equilibrium (max regret)
-    get_max_regret(point) <= failed_regret_tol * get_payoff_range() && return true
-    # if not, check if it is a γ-nash as in analysis.jl
+function is_gamma_nash(point::Array{Float64,1})
+    # check for a γ-nash as in analysis.jl (receiver only after on-path messages)
     policy_s, policy_r, _, _ = get_aqre_policies(point)
     policy_s, policy_r = Float32.(policy_s), Float32.(policy_r)
     mass_on_suboptim_s = vec(get_mass_on_suboptim(policy_s, get_best_reply_s(policy_r)))
@@ -495,24 +529,81 @@ function is_nash_at_failure(point::Array{Float64,1})
     return max(maximum_(mass_on_suboptim_s), maximum_(mass_on_suboptim_r[.!get_off_path_messages(policy_s)])) < gtol
 end
 
-# paths to the principal branch
-
-function get_initial_posterior_means(policy_s::Array{Float32,2})
-    # allocate all messages across the cells of this Nash partition, in every nondecreasing way that uses each cell
-    policy_s = Float64.(policy_s)
-    posterior_mean = sort(unique(aqre_T' * policy_s ./ sum(policy_s, dims=1)))
-    # cut[i] = true if message i+1 starts the next cell
-    cuts = Iterators.product(ntuple(i -> (true,false), n_messages-1)...)
-    return [posterior_mean[cumsum([1, cut...])] for cut in cuts if count(cut) == length(posterior_mean)-1]
+function get_nash_cells(partition::Int)
+    # receiver actions and smallest sender payoff gap across cells (partition as in get_partition)
+    # each cell mean is on the action grid, so receiver errors vanish exponentially as τ -> 0
+    # if t is indifferent between the cells of m and l, π_S(m|t)/π_S(l|t) -> 1
+    cuts = [0; findall(==(1), digits(partition-1, base=2, pad=n_states-1)); n_states]
+    sizes = diff(cuts)
+    actions = (cuts[1:end-1] + cuts[2:end] .- 1) ./ (2*(n_states-1))
+    gap = Inf
+    for i in 1:length(sizes)-1
+        # the two boundary types must strictly prefer their actions (bias bounds in units of 1/(4*(n_states-1)))
+        d = sizes[i+1] - sizes[i]
+        lower, upper = (d-2)/(4*(n_states-1)), (d+2)/(4*(n_states-1))
+        gap = min(gap, 2 * (actions[i+1] - actions[i]) * min(aqre_bias - lower, upper - aqre_bias))
+    end
+    return actions, gap
 end
+
+function get_posterior_mean_tol(temp::Float64, gap::Float64)
+    # tolerance r on posterior means around the cell means a_m
+    # for all 0 < τ <= temp, μ_hat maps {μ: max_m |μ_m - a_m| <= r} into itself and is a contraction
+    h = 1/(n_actions-1)
+    gap > 0 && 0 < temp <= h^2/4 || return 0.0
+    # w/ the receiver playing the cell means, a message in a cell of k messages has probability >= 1/(|T| k) in the limit
+    # the error in π_S relative to uniform play within cells is <= |M| exp(-gap/τ)/k for that message
+    error_mean = n_states * n_messages * exp(-gap/temp)
+    # try h/4, then r = τ/(2h) minimising exp(2 h r/τ)/r for the nearest actions
+    for r in (h/4, temp/(2*h))
+        # at most two actions at distance d from a_m, each w/ payoff loss >= d(d-2r). bound E[(a - a_m)^2 | m]
+        error_a = 2 * sum(d^2 * exp(-d*(d-2*r)/temp) for d in aqre_A)
+        # sender payoffs are 2(1+|b|)-Lipschitz in a and d <= d^2/h on the grid
+        error_q = 2 * (1 + abs(aqre_bias)) * error_a / h
+        # row sums of |dμ_hat/d(q_S/τ)| <= 2 E[|t-μ_hat| | m] <= 1. by covariance |dq_S/dμ| <= 2 h error_q/τ
+        # for d >= h and r <= h/4, d(d-2r) >= h^2/2 >= 2τ, so both bounds decrease as τ decreases
+        error_mean + error_q / temp < r && 2 * h * error_q / temp^2 < 1 && return r
+    end
+    return 0.0     # sufficient condition not met
+end
+
+function has_nash_limit(point::Array{Float64,1}, partition::Int, policy_s::Array{Float64,2})
+    # same sufficient condition in both searches
+    partition == 0 && return false
+    actions, gap = get_nash_cells(partition)
+    tol = get_posterior_mean_tol(exp(point[end]), gap)
+    tol > 0 || return false
+    any(get_off_path_messages(Float32.(policy_s))) && return false
+    # each message is close to its cell mean and every cell is used
+    near = abs.(point[1:n_messages] .- actions') .< tol
+    return all(any(near, dims=1)) && all(any(near, dims=2))
+end
+
+function get_nash_end(point::Array{Float64,1}, partition)
+    partition === nothing && return nothing
+    policy_s, policy_r, _, mean_hat = get_aqre_policies(point)
+    max_exante_regret, max_interim_regret = get_regrets(policy_s, policy_r, mean_hat)
+    residual = get_aqre_residual(point, mean_hat)
+    established = residual <= aqre_tol && has_nash_limit(point, partition, policy_s)
+    return (; partition, temp = exp(point[end]), residual, max_exante_regret, max_interim_regret, established)
+end
+
+function get_trace_record(trace)
+    points, stop, end_partition, start_partition, parent = trace
+    return (stop = stop, start = get_nash_end(points[1], start_partition), finish = get_nash_end(points[end], end_partition),
+            parent = parent, first_point = points[1])
+end
+
+# paths to the principal branch
 
 function solve_bifurcation_point(guess::Array{Float64,1}, projection::Array{Float64,2}, kind::String, messages)
     # point of the branch with projection P at which messages m and l, with the same posterior mean, can separate,
     # or (reflection) at which the profile can lose its symmetry around 1/2
     function get_residual(point::AbstractVector, parameters)
-        dmean_hat = get_aqre_jacobian(point)
+        mean_hat = zeros(n_messages)
+        dmean_hat = get_aqre_jacobian(point; mean_hat = mean_hat)
         test_value = kind == "reflection" ? det(I - messages' * dmean_hat[:,1:n_messages] * messages) : 1 - dmean_hat[messages[1],messages[1]] + dmean_hat[messages[1],messages[2]]
-        return vcat(get_branch_residual(point, projection), test_value)
+        return vcat(get_branch_residual(point, projection, mean_hat), test_value)
     end
     solution = solve(NonlinearProblem(get_residual, guess), TrustRegion(autodiff = AutoFiniteDiff()); abstol = solver_tol, reltol = 0.0, maxiters = 100)
     accepted = SciMLBase.successful_retcode(solution) && exp(solution.u[end]) <= temp_max
@@ -520,33 +611,37 @@ function solve_bifurcation_point(guess::Array{Float64,1}, projection::Array{Floa
     return solution.u, accepted
 end
 
-function follow_branches(pending::Array, step_size::Float64; until_babbling = false)
-    # follow all branches reached from pending traces (y, P, direction, limit at y) through their bifurcation points
-    # returns traces (points, stop, limit at the end, limit at the start), failures (reason, y) and whether babbling was reached
-    # limit = partition index of a Nash end (get_partition, 0 if not partitional), nothing if not a Nash end
+is_trace_failure(stop::String) = !(stop in ("approximate_nash", "symmetric_branch", "closed_curve"))
+
+function follow_branches(initial::Tuple, step_size::Float64; until_babbling = false, trace_offset = 0)
+    # follow all branches reached from (y, P, direction, partition) through their bifurcation points
+    # returns traces (points, stop, end partition, start partition, parent), failures (reason, y) and the bifurcation on the babbling branch
+    # partition: get_partition in analysis.jl (0 if not monotone partitional), nothing if no Nash end
+    # parent: trace index, step and bifurcation point (nothing for the initial trace)
     is_babbling(y) = maximum(abs, y[1:n_messages] .- aqre_p_t'aqre_T) <= equal_tol
-    is_nash_end = get_nash_end_test()
+    pending = Any[(initial..., nothing)]
     traces, bifurcation_points, failures = [], [], []
     while isempty(pending) == false
-        point, projection, direction, start_limit = popfirst!(pending)
-        points, stop, bifurcations = trace_aqre(point, projection; step_size = step_size, stop_at_symmetric_branch = true, direction = direction, terminate = is_nash_end)
-        # any stop at temp_max is a failure (babbling is the only AQRE at temp_max)
-        is_failure = !(stop in ("nash_equilibrium", "symmetric_branch", "closed_curve"))
-        is_cold = length(points) > 1 && points[end][end] < points[end-1][end]
-        is_nash = stop == "nash_equilibrium" || (is_failure && is_cold && is_nash_at_failure(points[end]))
-        end_limit = is_nash ? get_partition(Float32.(first(get_aqre_policies(points[end])))) : nothing
-        push!(traces, (points, stop, end_limit, start_limit))
-        is_failure && is_nash == false && push!(failures, (stop, points[end]))
+        point, projection, direction, start_partition, parent = popfirst!(pending)
+        points, stop, bifurcations = trace_aqre(point, projection; step_size = step_size, direction = direction, stop_at_symmetric_branch = true, stop_at_nash = true)
+        is_cooling = length(points) > 1 && points[end][end] < points[end-1][end]
+        is_nash = stop == "approximate_nash"
+        if is_trace_failure(stop) && is_cooling && is_gamma_nash(points[end])
+            is_nash = get_aqre_residual(points[end]) <= aqre_tol
+            is_nash || (stop = "unresolved_aqre")
+        end
+        end_partition = is_nash ? get_partition(get_aqre_policy_s(points[end])) : nothing
+        push!(traces, (points, stop, end_partition, start_partition, parent))
+        # keep the failure even if the last point is accepted as a γ-nash
+        is_trace_failure(stop) && push!(failures, (stop, points[end]))
         # projection of the symmetric branch (means that meet in the last step stay equal)
         differences = [projection[:,messages[2]] - projection[:,messages[1]] for (kind, messages) in bifurcations if kind == "asymmetric"]
         differences = reduce(hcat, differences; init = zeros(n_messages,0))
         tied_projection = projection - differences * pinv(differences)
-        for (kind, messages, previous_point, next_point, weight) in bifurcations
-            if kind == "orientation"
-                # orientation sign change w/out asymmetric sign change in the same step: not followed (failure)
-                any(x -> x[1] == "asymmetric" && x[3] == previous_point, bifurcations) || push!(failures, ("unresolved_orientation", next_point))
-                continue
-            end
+        # a sign change may have been confirmed several steps later
+        sort!(bifurcations, by = x -> x[3])
+        for (kind, messages, step, weight) in bifurcations
+            previous_point, next_point = points[step], points[step+1]
             # projection of the branch the bifurcation point is on
             symmetric_projection = kind == "asymmetric" ? tied_projection : projection
             guess = previous_point + weight * (next_point - previous_point)
@@ -558,17 +653,18 @@ function follow_branches(pending::Array, step_size::Float64; until_babbling = fa
             # start from each bifurcation point once
             any(x -> norm(x - bifurcation_point) <= equal_tol, bifurcation_points) && continue
             push!(bifurcation_points, bifurcation_point)
-            until_babbling && is_babbling(bifurcation_point) && return traces, failures, true
+            bifurcation = (trace = trace_offset + length(traces), step = step, point = bifurcation_point)
+            until_babbling && is_babbling(bifurcation_point) && return traces, failures, bifurcation
             test_functions = get_test_functions(symmetric_projection)
-            tangent, test_values = get_aqre_tangent(bifurcation_point, symmetric_projection, temp_direction, test_functions)
+            tangent, test_values, _ = get_aqre_tangent(bifurcation_point, symmetric_projection, temp_direction, test_functions)
             # check if symmetric branch is a curve at the bifurcation point (Jacobian of G has full rank)
             is_curve = tangent !== nothing && rank(get_branch_jacobian(bifurcation_point, symmetric_projection); rtol = rank_tol) == n_messages
             if kind == "asymmetric" && is_curve == false
                 push!(failures, ("singular_tangent", bifurcation_point))
             elseif kind == "asymmetric"
                 # trace the symmetric branch in both directions
-                push!(pending, (bifurcation_point, symmetric_projection, tangent, nothing))
-                push!(pending, (bifurcation_point, symmetric_projection, -tangent, nothing))
+                push!(pending, (bifurcation_point, symmetric_projection, tangent, nothing, bifurcation))
+                push!(pending, (bifurcation_point, symmetric_projection, -tangent, nothing, bifurcation))
             end
             # asymmetric branches: split each group that can separate into k lower and the rest upper messages (group mean fixed)
             # if b = 0 and profile is symmetric around 1/2, also the symmetric part of each split (d = -reverse(d))
@@ -591,58 +687,73 @@ function follow_branches(pending::Array, step_size::Float64; until_babbling = fa
                 push!(separations, normalize(vcat(messages * svd(I - messages' * dmean_hat[:,1:n_messages] * messages).V[:,end], 0.0)))
             end
             for separation in separations
-                # predictor along the separation and the corrector of the traces
+                # the split need not be tangent to the new branch, so halve h on failure but allow a correction of step_size
                 asymmetric_projection = get_aqre_projection(bifurcation_point[1:n_messages] + step_size * separation[1:n_messages])
                 isapprox(asymmetric_projection, projection) && continue         # the branch of this trace
-                start, is_start, _ = get_aqre_corrector(asymmetric_projection)(bifurcation_point + step_size * separation, separation)
-                is_start = is_start && exp(start[end]) <= temp_max
-                if is_start
-                    push!(pending, (start, asymmetric_projection, separation, nothing))
-                else
-                    push!(failures, ("unresolved_branch", bifurcation_point))
+                correct = get_aqre_corrector(asymmetric_projection)
+                h = step_size
+                while h >= min_step_size
+                    guess = bifurcation_point + h * separation
+                    start, accepted, _ = correct(guess, separation, step_size)
+                    if accepted && exp(start[end]) <= temp_max && norm(start - guess) <= step_size && get_aqre_residual(start) <= aqre_tol
+                        push!(pending, (start, asymmetric_projection, separation, nothing, bifurcation))
+                        break
+                    end
+                    h /= 2
                 end
+                h < min_step_size && push!(failures, ("unresolved_branch", bifurcation_point))
             end
         end
     end
-    return traces, failures, false
+    return traces, failures, nothing
 end
 
 function get_babbling_start()
     # babbling at temp_max: every posterior mean equal to E[t]
     point = vcat(fill(aqre_p_t'aqre_T, n_messages), log(temp_max))
-    return point, get_aqre_projection(point[1:n_messages])
+    return point, get_aqre_projection(point[1:n_messages]), -temp_direction, nothing
 end
 
-function get_nash_start(initial_mean::Array{Float64,1})
-    # get AQRE at the largest τ at which the Nash posterior means are an AQRE, returns nothing if not found
-    is_aqre(log_temp) = get_aqre_residual(vcat(initial_mean, log_temp)) <= aqre_tol
-    upper, lower = log(temp_max), log(temp_max)
-    while is_aqre(lower) == false
-        upper, lower = lower, lower - log(2)
-        lower < log(eps()) && return nothing
+function get_nash_start(partition::Int, initial_mean::Array{Float64,1}, gap::Float64)
+    # halve τ until the corrected AQRE is close to this allocation and approximately Nash
+    temp = temp_max
+    correct = get_aqre_corrector(get_aqre_projection(initial_mean))
+    while temp > eps()
+        temp /= 2
+        tol = get_posterior_mean_tol(temp, gap)
+        tol > 0 || continue
+        start, accepted, _ = correct(vcat(initial_mean, log(temp)), temp_direction)
+        accepted && maximum(abs, start[1:n_messages] - initial_mean) < tol || continue
+        policy_s, policy_r, _, mean_hat = get_aqre_policies(start)
+        get_aqre_residual(start, mean_hat) <= aqre_tol || continue
+        is_approximate_nash(policy_s, policy_r, mean_hat) || continue
+        policy_s = Float32.(policy_s)
+        get_partition(policy_s) == partition && !any(get_off_path_messages(policy_s)) || continue
+        return start, get_aqre_projection(start[1:n_messages]), temp_direction, partition
     end
-    # bisection on log τ between an AQRE (lower) and a profile that is not (upper)
-    while upper - lower > equal_tol
-        middle = (upper + lower) / 2
-        is_aqre(middle) ? (lower = middle) : (upper = middle)
-    end
-    point, accepted, _ = get_aqre_corrector(get_aqre_projection(initial_mean))(vcat(initial_mean, lower), temp_direction)
-    return accepted ? point : nothing
+    return nothing
 end
 
-function get_nash_starts(set_nash::Dict, idx::Int)
-    # get Nash starts of all allocations of messages across the cells of equilibrium idx (babbling excluded)
-    initial_means = filter(x -> maximum(abs, x .- aqre_p_t'aqre_T) > equal_tol, get_initial_posterior_means(set_nash["policy_s"][:,:,idx]))
-    return [get_nash_start(initial_mean) for initial_mean in initial_means]
+function get_nash_starts(partition::Int)
+    # babbling is traced from temp_max. indifference between cells rules out an AQRE limit
+    actions, gap = get_nash_cells(partition)
+    length(actions) > 1 && gap > 0 || return []
+    # allocate all messages across the cells, in every nondecreasing way that uses each cell
+    cuts = Iterators.product(ntuple(i -> (true,false), n_messages-1)...)
+    initial_means = [actions[cumsum([1, cut...])] for cut in cuts if count(cut) == length(actions)-1]
+    return ((initial_mean, get_nash_start(partition, initial_mean, gap)) for initial_mean in initial_means)
 end
+
+# keep partitions distinct even when they have the same informativeness
+get_nash_partitions(set_nash::Dict) = [get_partition(set_nash["policy_s"][:,:,idx]) for idx in 1:set_nash["n_nash"]]
 
 function get_branches(set_nash::Dict, step_size::Float64)
-    # forward search from babbling and backward search from the Nash end of every monotone partitional equilibrium
+    # forward search from babbling and backward search from monotone partitional equilibria w/ strict preferences across cells
     # backward search stops at babbling (its branches are followed by the forward search)
-    traces, failures, _ = follow_branches(Any[(get_babbling_start()..., -temp_direction, nothing)], step_size)
-    for idx in 1:set_nash["n_nash"], start in get_nash_starts(set_nash, idx)
-        start === nothing && (push!(failures, ("no_nash_start", Float64[])); continue)
-        backward, backward_failures, _ = follow_branches(Any[(start, get_aqre_projection(start[1:n_messages]), temp_direction, get_partition(set_nash["policy_s"][:,:,idx]))], step_size; until_babbling = true)
+    traces, failures, _ = follow_branches(get_babbling_start(), step_size)
+    for partition in get_nash_partitions(set_nash), (initial_mean, start) in get_nash_starts(partition)
+        start === nothing && (push!(failures, ("no_nash_start", initial_mean)); continue)
+        backward, backward_failures, _ = follow_branches(start, step_size; until_babbling = true, trace_offset = length(traces))
         append!(traces, backward)
         append!(failures, backward_failures)
     end
@@ -650,28 +761,39 @@ function get_branches(set_nash::Dict, step_size::Float64)
 end
 
 function get_nash_reachability(set_nash::Dict)
-    # get status of each monotone partitional equilibrium, returns statuses and record of the searches
-    # connected: forward search reaches it as τ -> 0 or backward search from its Nash start reaches babbling
-    # no_path_found: both searches finish w/out failures ; unresolved: otherwise
-    forward, forward_failures, _ = follow_branches(Any[(get_babbling_start()..., -temp_direction, nothing)], trace_step_size)
-    forward_limits = [end_limit for (_, _, end_limit, _) in forward if end_limit !== nothing && end_limit > 0]
+    # search backward until one allocation connects to babbling, unless a forward end already establishes the limit
+    forward, forward_failures, _ = follow_branches(get_babbling_start(), trace_step_size)
+    records = get_trace_record.(forward)
+    ends = [record.finish for record in records if record.finish !== nothing]
+    partitions = get_nash_partitions(set_nash)
     statuses, attempts = String[], []
-    for idx in 1:set_nash["n_nash"]
-        partition = get_partition(set_nash["policy_s"][:,:,idx])
-        partition in forward_limits && (push!(statuses, "connected"); continue)
-        backward = map(get_nash_starts(set_nash, idx)) do start
-            start === nothing && return "no_nash_start", []
-            _, failures, is_connected = follow_branches(Any[(start, get_aqre_projection(start[1:n_messages]), temp_direction, partition)], trace_step_size; until_babbling = true)
-            return (is_connected ? "connected" : (isempty(failures) ? "no_path_found" : "unresolved")), failures
+    for (idx,partition) in enumerate(partitions)
+        last(get_nash_cells(partition)) > 0 || (push!(statuses, "no_aqre_limit"); continue)
+        # babbling is known analytically
+        matches = filter(x -> x.partition == partition, ends)
+        (partition == 1 || any(x -> x.established, matches)) && (push!(statuses, "connected"); continue)
+        backward = String[]
+        for (initial_mean, start) in get_nash_starts(partition)
+            if start === nothing
+                status, traces, failures, babbling = "no_nash_start", [], [], nothing
+            else
+                traces, failures, babbling = follow_branches(start, trace_step_size; until_babbling = true)
+                status = babbling !== nothing ? "connected" : (isempty(failures) ? "no_path_found" : "unresolved")
+            end
+            push!(backward, status)
+            push!(attempts, Dict("nash_idx" => idx, "initial_mean" => initial_mean, "status" => status, "failures" => failures,
+                                 "traces" => get_trace_record.(traces), "babbling" => babbling))
+            status == "connected" && break
         end
-        append!(attempts, [Dict("nash_idx" => idx, "status" => status, "failures" => failures) for (status, failures) in backward])
-        if any(x -> first(x) == "connected", backward)
+        if "connected" in backward
             push!(statuses, "connected")
+        elseif !isempty(matches)
+            push!(statuses, "approximate_only")
         else
-            push!(statuses, isempty(forward_failures) && all(x -> first(x) == "no_path_found", backward) ? "no_path_found" : "unresolved")
+            push!(statuses, isempty(forward_failures) && all(==("no_path_found"), backward) ? "no_path_found" : "unresolved")
         end
     end
-    return statuses, Dict("forward_failures" => forward_failures, "backward" => attempts)
+    return statuses, Dict("partitions" => partitions, "forward" => records, "forward_failures" => forward_failures, "backward" => attempts)
 end
 
 # stochastic learning paths
@@ -749,7 +871,7 @@ function get_plot_indices(x::Array{Float64,1}, y::Array{Float64,1}, i = 1, j = l
     return vcat(get_plot_indices(x, y, i, i+k-1)[1:end-1], get_plot_indices(x, y, i+k-1, j))
 end
 
-function plot_aqre(traces::Array; nonpartitional::Array{Bool,1}, undetermined::Array{Bool,1}, learning = nothing, temps = nothing)
+function plot_aqre(traces::Array; light::Array{Bool,1}, undetermined::Array{Bool,1}, learning = nothing, temps = nothing)
     # initialize tikz plot
     pl = @pgf Axis(
         {
@@ -767,9 +889,9 @@ function plot_aqre(traces::Array; nonpartitional::Array{Bool,1}, undetermined::A
     light_temp, light_information = Float64[], Float64[]
     for (i,points) in enumerate(traces)
         temps_ = [exp(point[end]) for point in points]
-        posterior_mean_variance_ = [Float64(get_posterior_mean_variance(Float32.(first(get_aqre_policies(point))))) for point in points]
+        posterior_mean_variance_ = [Float64(get_posterior_mean_variance(get_aqre_policy_s(point))) for point in points]
         indices = get_plot_indices(log.(temps_), posterior_mean_variance_)
-        if nonpartitional[i] == false || undetermined[i]
+        if light[i] == false || undetermined[i]
             options = @pgf {no_marks, color = "black!55", line_width = "0.8pt"}
             undetermined[i] && (options["dashed"] = nothing)
             push!(pl, Plot(options, Table(x = temps_[indices], y = posterior_mean_variance_[indices])))
@@ -791,10 +913,10 @@ function plot_aqre(traces::Array; nonpartitional::Array{Bool,1}, undetermined::A
     return pl
 end
 
-function has_nonpartitional_limit(trace)
-    # the branch has a τ -> 0 limit and none of its limits is a monotone partitional Nash equilibrium (drawn lighter)
-    limits = filter(!isnothing, [trace[3], trace[4]])
-    return isempty(limits) == false && all(==(0), limits)
+function is_drawn_lighter(record)
+    # no Nash end matches a monotone partition w/ strict preferences across cells
+    partitions = [x.partition for x in (record.start, record.finish) if x !== nothing]
+    return isempty(partitions) == false && all(p -> p == 0 || last(get_nash_cells(p)) <= 0, partitions)
 end
 
 function continue_to_window(point::Array{Float64,1})
@@ -805,9 +927,9 @@ end
 
 function get_drawn_points(trace)
     # the points of a branch inside the figure window, each Nash end above temp_min continued down to it
-    points, stop, _, start_limit = trace
-    start_limit === nothing || (points = vcat(reverse(continue_to_window(points[1])), points[2:end]))
-    stop == "nash_equilibrium" && (points = vcat(points, continue_to_window(points[end])[2:end]))
+    points, stop, _, start_partition, _ = trace
+    start_partition === nothing || (points = vcat(reverse(continue_to_window(points[1])), points[2:end]))
+    stop == "approximate_nash" && (points = vcat(points, continue_to_window(points[end])[2:end]))
     # keep points inside the window and their neighbours (curves reach the edge)
     inside = [exp(point[end]) >= temp_min for point in points]
     keep = inside .| [i > 1 && inside[i-1] for i in eachindex(points)] .| [i < length(points) && inside[i+1] for i in eachindex(points)]
@@ -860,24 +982,24 @@ function main(input_dir::String, output_dir::String)
         set_bias(b)
         println("\n b = ", b, "\ncomputing aqre branches...")
         @time traces, failures = get_branches(get_monotone_partitional_equilibria(), trace_step_size)
-        nonpartitional = [has_nonpartitional_limit(trace) for trace in traces]
-        # a trace that failed and whose end has no limit
-        undetermined = [(stop, points[end]) in failures for (points, stop, _, _) in traces]
-        push!(computed_panels, plot_aqre(first.(traces); nonpartitional = nonpartitional, undetermined = undetermined))
+        records = get_trace_record.(traces)
+        light = [is_drawn_lighter(record) for record in records]
+        undetermined = [record.finish === nothing && is_trace_failure(record.stop) for record in records]
+        push!(computed_panels, plot_aqre(first.(traces); light = light, undetermined = undetermined))
         println("running the simulation...")
         @time learning = get_learning_paths(record_episodes)
         temps = expl_s[record_episodes[1:size(learning,2)]]
         drawn = [get_drawn_points(trace) for trace in traces]
         is_drawn = length.(drawn) .> 1
-        push!(panels, plot_aqre(drawn[is_drawn]; nonpartitional = nonpartitional[is_drawn], undetermined = undetermined[is_drawn], learning = learning, temps = temps))
-        push!(branches, Dict("bias" => b, "traces" => traces, "failures" => failures, "nonpartitional_limit" => nonpartitional))
+        push!(panels, plot_aqre(drawn[is_drawn]; light = light[is_drawn], undetermined = undetermined[is_drawn], learning = learning, temps = temps))
+        push!(branches, Dict("bias" => b, "traces" => traces, "failures" => failures, "light" => light, "nash_ends" => records))
     end
     pl = TikzPicture(@pgf(GroupPlot({group_style = {group_size = "$(length(panels)) by 1", horizontal_sep = "1.1cm"}}, panels...)),
         raw"\node[anchor = south] at (current bounding box.north) {normalised posterior mean variance};")
     pgfsave(joinpath(output_dir, "aqre_branches.tikz"), pl)
     pgfsave(joinpath(output_dir, "aqre_branches.pdf"), pl)
     # the branches as computed, down to the coldest end
-    temp_low = 10.0^floor(log10(minimum(exp(point[end]) for branch in branches for (points, _, _, _) in branch["traces"] for point in (points[1], points[end]))))
+    temp_low = 10.0^floor(log10(minimum(exp(point[end]) for branch in branches for (points, _, _, _, _) in branch["traces"] for point in (points[1], points[end]))))
     decades = ceil(Int, log10(temp_low)):2:-1
     for pl in computed_panels
         pl.options["xmin"] = temp_low
@@ -906,7 +1028,11 @@ function main(input_dir::String, output_dir::String)
     pgfsave(joinpath(output_dir, "reachability.tikz"), pl)
     pgfsave(joinpath(output_dir, "reachability.pdf"), pl)
     # numerical results: the branches of the AQRE branches figure, and the searches of the reachability figure
-    jldsave(joinpath(output_dir, "aqre.jld2"); branches, reachability_biases, posterior_mean_variance_nash, reachability_status, reachability_attempts, archive_settings)
+    aqre_settings = (; n_states, n_actions, n_messages, n_simulations, temp_min, temp_max, step_size = trace_step_size, min_step_size,
+                       max_decel, max_contraction, contraction_eta, max_corrector_iter, corrector_tol, aqre_tol, equal_tol, test_tol,
+                       solver_tol, rank_tol, ptol, regret_tol, logit_tol, gtol, rtol)
+    jldsave(joinpath(output_dir, "aqre.jld2"); branches, reachability_biases, posterior_mean_variance_nash, reachability_status,
+            reachability_attempts, archive_settings, aqre_settings)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
