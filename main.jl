@@ -51,8 +51,6 @@ const reward_matrix_s, reward_matrix_r = gen_reward_matrix()
 # prior distribution 
 const dist_type = config["dist"]
 const p_t = gen_distribution()
-# communication channel
-#const noise::Float32 = config["noise"]
 
 # babbling rewards (receiver randomizes uniformly over pure best replies)
 const babbling_actions = argmax_(reward_matrix_r*p_t)
