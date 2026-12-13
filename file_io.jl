@@ -40,11 +40,6 @@ function parse_commandline()
             default = "uniform"
             dest_name = "dist"  
             range_tester = x -> x in ["uniform", "increasing", "decreasing" , "vshaped", "binomial"] 
-        #"--noise", "-e"
-        #    arg_type = Float32
-        #    help = "error rate of communication channel (not implemented)"
-        #    default = 0.0f0  
-        #    range_tester = x -> x >= 0.0f0 
         # SIMULATION SETTINGS
         "--n_simulations", "-N"
             arg_type = Int64
@@ -105,7 +100,6 @@ function show_experiment_details()
         println(io, " loss type: \t ", loss_type)
         println(io, " distribution: \t ", dist_type)
         println(io, " bias: \t\t ", bias)
-        #println(io, " noise: \t ", noise)  
         #
         println(io, "\n [Q-LEARNING]")
         println(io, " n_simulations:  " , n_simulations)
