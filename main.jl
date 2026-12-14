@@ -67,7 +67,7 @@ const convergence_threshold = config["convergence_threshold"]
 
 # initialization of Q-matrices
 const q_init = config["q_init"]
-# learning rates
+# learning rate: Q <- (1-alpha) * Q + alpha * (R + delta * max Q')
 const alpha_s::Float32 = config["alpha_s"]
 const alpha_r::Float32 = config["alpha_r"]
 # discount factor
