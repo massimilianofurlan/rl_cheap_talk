@@ -187,7 +187,7 @@ function plot_by_payoff_loss(data, payoff_loss; title = "", xlabel = "payoff los
 						ymin = 0, ymax = 1,
 						width = 0.35*ratio, height = 0.35,
 						additional = "")
-	# x-axis margin = 0.28 of the step, so the marks at the first and last bound fit inside the axis box
+	# x-axis margin (marks inside the axis box)
 	xpad = 0.28 * step(bounds)
 	# initialize tikz plot
 	pl = init_tikz_axis(title = title, xlabel = xlabel, ylabel = ylabel, ylabel_style = ylabel_style, additional = additional, xmin = bounds[1] - xpad, xmax = bounds[end] + xpad, ymin = ymin, ymax = ymax, width = width, height = height)
@@ -209,7 +209,7 @@ function plot_by_payoff_loss!(pl, data, payoff_loss; bounds = 0.0:0.25:1.25, tol
 	# input: data and payoff loss of each pair (arrays of the same size)
 	# min_flag plots the minimum of the data in place of the average
 
-	# process data (best replies at the first bound, payoff loss in (x-step,x] at each other bound x)
+	# group by payoff loss (best replies, then intervals (x-step,x])
 	val = fill(NaN, length(bounds))
 	for i in 1:length(bounds)
 		is_bin = bounds[i] - step(bounds) + tol .< payoff_loss .<= bounds[i] + tol
@@ -265,9 +265,11 @@ function plot_eq_bound!(pl,posterior_mean_variance_best)
 	@pgf pl_worst_lx_bound = VLine({"draw=none", "name path=wlx"}, set_biases_[mi0_idx])
 	@pgf pl_worst_rx_bound = VLine({"draw=none", "name path=wrx"}, 0.5)
 	@pgf pl_worst_fill = Plot({color = "gray", fill = "gray", opacity = 0.08}, raw"fill between [of=wlx and wrx]");
-	push!(pl, pl_best_lx_bound);
-	push!(pl, pl_best_rx_bound);
-	push!(pl, pl_best_fill);
+	if posterior_mean_variance_best[mi1_idx] == 1
+		push!(pl, pl_best_lx_bound);
+		push!(pl, pl_best_rx_bound);
+		push!(pl, pl_best_fill);
+	end
 	push!(pl, pl_worst_lx_bound);
 	push!(pl, pl_worst_rx_bound);
 	push!(pl, pl_worst_fill);

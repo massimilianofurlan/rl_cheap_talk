@@ -2,7 +2,7 @@
 # (make_experiment_figures.jl) for the per-directory figures, make_grid_figures for the (alpha,lambda) grid,
 # make_policy_s_dist for the baseline comparison between stochastic and deterministic dynamics,
 # and make_visits for the visits via exploration (simulations of the exploration-visits branch).
-# also writes the eps-greedy table (frequency of gamma nash by bias interval) as a .tex table.
+# also writes the eps-greedy and discounting tables (frequency of gamma nash by bias interval).
 # reads existing output/*/ data
 # usage (from the rl_cheap_talk dir): julia --threads 8 figures/make_paper_figures.jl [OUTDIR | -o OUTDIR]
 #   e.g. -o ../revision/figures writes the tikz into the figures directory (default: output/paper_figures/)
@@ -241,22 +241,29 @@ return nothing
 
 end  # make_policy_s_dist
 
-# build the visits figure from input_dir (output/visits), simulations of the exploration-visits branch
+# build the visits figure from input_dir (output/visits)
 #   visits_* : per-panel size of the 2x5 grid
 function make_visits(input_dir; visits_w = 0.264, visits_h = 0.268)
 
 n_biases, n_simulations = length(set_biases), 1000
-# tolerance on payoff losses (qtol in the exploration-visits branch)
-qtol = 1f-6
+# tolerance on payoff losses (best reply if loss <= tol)
+tol = 1f-6
 
-expl_visits_s = zeros(Int64, n_states, n_messages, n_simulations, n_biases);
-expl_visits_r = zeros(Int64, n_messages, n_actions, n_simulations, n_biases);
+N_s = zeros(Int64, n_states, n_messages, n_simulations, n_biases);
+N_r = zeros(Int64, n_messages, n_actions, n_simulations, n_biases);
 payoff_loss_s = fill(NaN32, n_states, n_messages, n_simulations, n_biases);
 payoff_loss_r = fill(NaN32, n_messages, n_actions, n_simulations, n_biases);
 estimation_error_s = fill(NaN32, n_states, n_messages, n_simulations, n_biases);
 estimation_error_r = fill(NaN32, n_messages, n_actions, n_simulations, n_biases);
-least_expl_loss_s = fill(NaN32, n_simulations, n_biases);
-least_expl_loss_r = fill(NaN32, n_simulations, n_biases);
+payoff_loss_at_min_N_s = fill(NaN32, n_simulations, n_biases);
+payoff_loss_at_min_N_r = fill(NaN32, n_simulations, n_biases);
+is_nash = falses(n_simulations, n_biases)
+
+# visits to (m,0) when m reveals type 0 and the receiver takes action 0.1
+n_expl_visits_r = Int[]
+underestimate_r = Float32[]
+avg_type = Float32[]
+a = findfirst(A .== 0.1f0)
 
 for bias_idx in 1:n_biases
 	# some variables must be global
@@ -268,8 +275,9 @@ for bias_idx in 1:n_biases
 	results = load(joinpath(dir,"results.jld2"))
 	Q_s = results["Q_s"]
 	Q_r = results["Q_r"]
-	expl_visits_s[:,:,:,bias_idx] .= results["N_s"]
-	expl_visits_r[:,:,:,bias_idx] .= results["N_r"]
+	n_visits = results["n_visits"]
+	N_s[:,:,:,bias_idx] .= results["N_s"]
+	N_r[:,:,:,bias_idx] .= results["N_r"]
 
 	for z in 1:n_simulations
 		# get policies at convergence
@@ -278,18 +286,32 @@ for bias_idx in 1:n_biases
 		# get true q-matrices
 		q_s = get_q_s(policy_r)
 		q_r = get_q_r(policy_s)
-		# compute payoff loss wrt best reply to opponent's policy at convergence
+		# compute payoff loss wrt best reply
 		payoff_loss_s[:,:,z,bias_idx] = maximum(q_s, dims=2) .- q_s
 		payoff_loss_r[:,:,z,bias_idx] = maximum(q_r, dims=2) .- q_r
 		# compute estimation error of the Q-values
 		estimation_error_s[:,:,z,bias_idx] = abs.(Q_s[:,:,z] .- q_s)
 		estimation_error_r[:,:,z,bias_idx] = abs.(Q_r[:,:,z] .- q_r)
-		# get off path messages, their pairs are left out w/ a NaN payoff loss (all pairs of the sender are on path)
+		# exclude off-path messages for the receiver
 		off_path_messages = get_off_path_messages(policy_s)
 		payoff_loss_r[off_path_messages,:,z,bias_idx] .= NaN
 		# payoff loss at the least explored on-path pair
-		least_expl_loss_s[z,bias_idx] = payoff_loss_s[:,:,z,bias_idx][argmin(expl_visits_s[:,:,z,bias_idx])]
-		least_expl_loss_r[z,bias_idx] = payoff_loss_r[.!off_path_messages,:,z,bias_idx][argmin(expl_visits_r[.!off_path_messages,:,z,bias_idx])]
+		payoff_loss_at_min_N_s[z,bias_idx] = payoff_loss_s[:,:,z,bias_idx][argmin(N_s[:,:,z,bias_idx])]
+		payoff_loss_at_min_N_r[z,bias_idx] = payoff_loss_r[.!off_path_messages,:,z,bias_idx][argmin(N_r[.!off_path_messages,:,z,bias_idx])]
+		# check for mutual best replies
+		mass_on_suboptim_s = get_mass_on_suboptim(policy_s, get_best_reply_s(policy_r))
+		mass_on_suboptim_r = get_mass_on_suboptim(policy_r, get_best_reply_r(policy_s))
+		is_nash[z,bias_idx] = all(iszero, mass_on_suboptim_s) && all(iszero, mass_on_suboptim_r[.!off_path_messages])
+
+		# receiver's error at b = 0.075
+		bias == 0.075f0 && !is_nash[z,bias_idx] || continue
+		posterior = get_posterior(policy_s)
+		m = findfirst((posterior[1,:] .== 1) .& (policy_r[:,a] .== 1))
+		m === nothing && continue
+		push!(n_expl_visits_r, N_r[m,1,z,bias_idx])
+		push!(underestimate_r, q_r[m,1] - Q_r[m,1,z])
+		# average type over all visits to (m,0)
+		push!(avg_type, mean(T, weights(n_visits[:,m,1,z])))
 	end
 end
 
@@ -303,19 +325,17 @@ pls_estimation_error = Axis[]
 for bias_idx in 1:n_biases
 	title_ = set_biases[bias_idx] == 0 ? raw"$b = 0$" : string(raw"$b = ",set_biases[bias_idx],raw"$")
 
-	# VISITS VIA EXPLORATION (in thousands, average solid and minimum dashed)
-	# smaller squares and white marks, so that all marks look the same size
-	pl_expl_visits = plot_by_payoff_loss(expl_visits_s[:,:,:,bias_idx] ./ 1000, payoff_loss_s[:,:,:,bias_idx];
+	# VISITS VIA EXPLORATION (in thousands)
+	pl_expl_visits = plot_by_payoff_loss(N_s[:,:,:,bias_idx] ./ 1000, payoff_loss_s[:,:,:,bias_idx];
 									title = title_, xlabel = "", xticklabel = fill("", length(xticklabel)),
 									ylabel = bias_idx == 1 ? raw"visits via\\exploration" : "", ylabel_style = "",
-									color = "red", tol = qtol,
+									color = "red", tol = tol,
 									ymin = 5, ymax = 250,
 									additional = axis_style,
 									width = visits_w, height = visits_h);
-	pl_expl_visits = plot_by_payoff_loss!(pl_expl_visits, expl_visits_s[:,:,:,bias_idx] ./ 1000, payoff_loss_s[:,:,:,bias_idx]; tol = qtol, min_flag = true, color = "red", style = "densely dashed, thick", mark_size = "1.4pt", mark_fill = "white");
-	pl_expl_visits = plot_by_payoff_loss!(pl_expl_visits, expl_visits_r[:,:,:,bias_idx] ./ 1000, payoff_loss_r[:,:,:,bias_idx]; tol = qtol, color = "blue", mark = "square*", mark_size = "1.36pt");
-	pl_expl_visits = plot_by_payoff_loss!(pl_expl_visits, expl_visits_r[:,:,:,bias_idx] ./ 1000, payoff_loss_r[:,:,:,bias_idx]; tol = qtol, min_flag = true, color = "blue", style = "densely dashed, thick", mark = "square*", mark_size = "1.26pt", mark_fill = "white");
-	# log scale, y tick labels on the first column only
+	pl_expl_visits = plot_by_payoff_loss!(pl_expl_visits, N_s[:,:,:,bias_idx] ./ 1000, payoff_loss_s[:,:,:,bias_idx]; tol = tol, min_flag = true, color = "red", style = "densely dashed, thick", mark_size = "1.4pt", mark_fill = "white");
+	pl_expl_visits = plot_by_payoff_loss!(pl_expl_visits, N_r[:,:,:,bias_idx] ./ 1000, payoff_loss_r[:,:,:,bias_idx]; tol = tol, color = "blue", mark = "square*", mark_size = "1.36pt");
+	pl_expl_visits = plot_by_payoff_loss!(pl_expl_visits, N_r[:,:,:,bias_idx] ./ 1000, payoff_loss_r[:,:,:,bias_idx]; tol = tol, min_flag = true, color = "blue", style = "densely dashed, thick", mark = "square*", mark_size = "1.26pt", mark_fill = "white");
 	push!(pl_expl_visits.options,
 		"ymode = log",
 		"ytick = {5,10,20,40,80,160}",
@@ -327,11 +347,11 @@ for bias_idx in 1:n_biases
 	pl_estimation_error = plot_by_payoff_loss(estimation_error_s[:,:,:,bias_idx], payoff_loss_s[:,:,:,bias_idx];
 									xlabel = bias_idx == mid_idx ? "payoff loss" : "", xticklabel = xticklabel,
 									ylabel = bias_idx == 1 ? raw"mean estimation\\error" : "", ylabel_style = "",
-									color = "red", tol = qtol,
-									ymin = -0.021, ymax = 0.48,   # ymin below zero, so the marks at zero fit inside the axis box
+									color = "red", tol = tol,
+									ymin = -0.021, ymax = 0.48,
 									additional = axis_style,
 									width = visits_w, height = visits_h);
-	pl_estimation_error = plot_by_payoff_loss!(pl_estimation_error, estimation_error_r[:,:,:,bias_idx], payoff_loss_r[:,:,:,bias_idx]; tol = qtol, color = "blue", mark = "square*", mark_size = "1.36pt");
+	pl_estimation_error = plot_by_payoff_loss!(pl_estimation_error, estimation_error_r[:,:,:,bias_idx], payoff_loss_r[:,:,:,bias_idx]; tol = tol, color = "blue", mark = "square*", mark_size = "1.36pt");
 	push!(pl_estimation_error.options, "ytick = {0,.1,.2,.3,.4}")
 	bias_idx != 1 && push!(pl_estimation_error.options, raw"yticklabels = \empty")
 
@@ -339,7 +359,7 @@ for bias_idx in 1:n_biases
 	push!(pls_estimation_error, pl_estimation_error)
 end
 
-# legend below the middle panel (larger marks for the agents, lines for the statistics)
+# legend below the middle panel
 pl_legend = pls_estimation_error[mid_idx]
 add_legend!(pl_legend, "sender", "out_bottom")
 push!(pl_legend, raw"\addlegendimage{red, only marks, mark=*, mark size=1.85pt}")
@@ -358,18 +378,57 @@ pl_visits = @pgf GroupPlot(
 pgfsave(joinpath(FIG_DIR, "visits.tikz"), pl_visits)
 pgfsave(joinpath(PDF_DIR, "visits.pdf"), pl_visits)
 
-# numbers reported in the text (sender, receiver), on-path pairs only
+# numbers reported in the text (sender, receiver)
 is_on_path_r = .!isnan.(payoff_loss_r)
-println("minimum visits via exploration: ", minimum(expl_visits_s), ", ", minimum(expl_visits_r[is_on_path_r]))
-println("5th percentile of visits via exploration: ", quantile(expl_visits_s[:], 0.05), ", ", quantile(expl_visits_r[is_on_path_r], 0.05))
-freq_loss_s = mean(least_expl_loss_s .> 0.1f0 + qtol)
-freq_loss_r = mean(least_expl_loss_r .> 0.1f0 + qtol)
+println("minimum visits via exploration: ", minimum(N_s), ", ", minimum(N_r[is_on_path_r]))
+println("5th percentile of visits via exploration: ", quantile(N_s[:], 0.05), ", ", quantile(N_r[is_on_path_r], 0.05))
+freq_loss_s = mean(payoff_loss_at_min_N_s .> 0.1f0 + tol)
+freq_loss_r = mean(payoff_loss_at_min_N_r .> 0.1f0 + tol)
 println("frequency of payoff loss > 0.1 at the least explored pair: ", freq_loss_s, ", ", freq_loss_r)
+println("simulations converging to a Nash equilibrium: ", count(is_nash), " of ", length(is_nash))
+is_nash_ = reshape(is_nash, 1, 1, n_simulations, n_biases)
+for (agent, loss, err) in (("sender", payoff_loss_s, estimation_error_s), ("receiver", payoff_loss_r, estimation_error_r))
+	for (actions, idx) in (("best replies", loss .<= tol), ("payoff loss > 0.3", loss .> 0.3f0 + tol))
+		println("mean estimation error ($agent, $actions), all and Nash: ", mean(err[idx]), ", ", mean(err[idx .& is_nash_]))
+	end
+end
+println("simulations not converging to a Nash equilibrium at b = 0.075: ", count(.!is_nash[:,set_biases .== 0.075f0]))
+println("at b = 0.075, receiver takes action 0.1 following a message revealing type 0: ", length(avg_type))
+if !isempty(avg_type)
+	println("average underestimate of the payoff of action 0: ", mean(underestimate_r))
+	println("visits to (m,0) via exploration: ", extrema(n_expl_visits_r))
+	println("average type over all visits to (m,0): ", extrema(avg_type))
+end
+
 return nothing
 
 end  # make_visits
 
-const STEP_BIAS  = 0.005f0                                            # baseline + robustness + eps-greedy
+# frequency of gamma nash at b = 0 and over each bias interval (lo, hi]
+function write_nash_table(filename, header, table_rows, label)
+	bias_lo = [0.0f0, 0.1f0, 0.2f0, 0.3f0, 0.4f0]
+	bias_hi = [0.1f0, 0.2f0, 0.3f0, 0.4f0, 0.5f0]
+	lines = [header]
+	for (i, (name, data)) in enumerate(table_rows)
+		is_gamma_nash = cat(data["max_max_mass_on_suboptim"]...,dims=2) .< gtol
+		freq_nash = mean(is_gamma_nash[:, set_biases .== 0.0f0])
+		line = string("        ", name, raw" & $", @sprintf("%.2f", freq_nash), raw"$")
+		for k in 1:length(bias_lo)
+			freq_nash = mean(is_gamma_nash[:, bias_lo[k] .< set_biases .<= bias_hi[k]])
+			line = string(line, raw" & $", @sprintf("%.2f", freq_nash), raw"$")
+		end
+		push!(lines, string(line, " \\\\"))
+		i == 1 && push!(lines, raw"        \midrule")
+	end
+	push!(lines, raw"        \bottomrule", raw"    \end{tabular}}")
+	push!(lines, raw"    \caption{\rev{Frequency of simulations in which both agents place less than $0.01$ probability mass on suboptimal actions across all states (on-path messages for the receiver), averaged across bias levels in each interval (1000 simulations per bias).}}")
+	push!(lines, string(raw"    \label{tab:", label, "}"), raw"\end{table}")
+	open(joinpath(FIG_DIR, filename), "w") do file
+		write(file, join(lines, "\n"))
+	end
+end
+
+const STEP_BIAS  = 0.005f0                                            # baseline + robustness + eps-greedy + discounting
 
 # output dir from args: -o/--outdir OUTDIR, -o=OUTDIR, or bare positional (default output/paper_figures/)
 # relative paths resolve against ROOT (latex moves the working dir during pdf generation)
@@ -423,7 +482,7 @@ pgfsave(joinpath(PDF_DIR, "legend_expected_rewards.pdf"), reward_legend)
 println("\n[paper figures] baseline (output/basecase)")
 set_biases = collect(0.00f0:STEP_BIAS:0.5f0)
 sto_dir = data_subdir(joinpath(ROOT, "output/basecase"))
-_, data_sto = read_data(sto_dir)
+config_sto, data_sto = read_data(sto_dir)
 make_figures(sto_dir, data_sto;
 	step_bias = STEP_BIAS, main_height = H_MAIN, error_height = H_ERROR, expected_hsep = "72pt",
 	# tighter layout for policy_profiles_learned_vs_equilibria
@@ -480,16 +539,7 @@ make_grid_figures(joinpath(ROOT, "output/hyperparameter_grid");
 # ---- eps-greedy table (from output/basecase and output/epsilon_greedy) ----
 println("\n[paper figures] eps-greedy table (output/basecase, output/epsilon_greedy)")
 set_biases = collect(0.00f0:STEP_BIAS:0.5f0)
-# rows: exploration method, alpha, data
-table_rows = [("Softmax (baseline)", 0.1, data_sto)]
-for alpha in [0.1, 0.01, 0.005, 0.001]
-	_, data_eps = read_data(joinpath(ROOT, "output/epsilon_greedy", "$(alpha)_$(alpha)_2.5e-6_2.5e-6_0.5_0.5_random"))
-	push!(table_rows, (raw"$\varepsilon$-greedy", alpha, data_eps))
-end
-# columns: b = 0, then bias intervals (lo, hi]
-bias_lo = [0.0f0, 0.1f0, 0.2f0, 0.3f0, 0.4f0]
-bias_hi = [0.1f0, 0.2f0, 0.3f0, 0.4f0, 0.5f0]
-lines = [raw"""
+header = raw"""
 \begin{table}[H]
     \centering
     \rev{\begin{tabular}{cccccccc}
@@ -497,35 +547,50 @@ lines = [raw"""
         & & \multicolumn{6}{c}{$b$} \\
         \cmidrule(lr){3-8}
         Exploration method & $\alpha$ & $0.0$ & $(0.0, 0.1]$ & $(0.1, 0.2]$ & $(0.2, 0.3]$ & $(0.3, 0.4]$ & $(0.4, 0.5]$ \\
-        \midrule"""]
-for (method, alpha, data) in table_rows
-	is_gamma_nash = cat(data["max_max_mass_on_suboptim"]...,dims=2) .< 1f-2
-	line = string("        ", method, raw" & $", @sprintf("%.3f", alpha), raw"$")
-	# frequency of gamma nash at b = 0
-	freq_nash = mean(is_gamma_nash[:, set_biases .== 0.0f0])
-	line = string(line, raw" & $", @sprintf("%.2f", freq_nash), raw"$")
-	# frequency of gamma nash over the runs with bias in each interval
-	for k in 1:length(bias_lo)
-		freq_nash = mean(is_gamma_nash[:, bias_lo[k] .< set_biases .<= bias_hi[k]])
-		line = string(line, raw" & $", @sprintf("%.2f", freq_nash), raw"$")
-	end
-	push!(lines, string(line, " \\\\"))
-	method == "Softmax (baseline)" && push!(lines, raw"        \midrule")
+        \midrule"""
+table_rows = [(string(raw"Softmax (baseline) & $", @sprintf("%.3f", config_sto["alpha_s"]), raw"$"), data_sto)]
+for alpha in [0.1, 0.01, 0.005, 0.001]
+	_, data_eps = read_data(joinpath(ROOT, "output/epsilon_greedy", "$(alpha)_$(alpha)_2.5e-6_2.5e-6_0.5_0.5_random"))
+	push!(table_rows, (string(raw"$\varepsilon$-greedy & $", @sprintf("%.3f", alpha), raw"$"), data_eps))
 end
-push!(lines, raw"""        \bottomrule
-    \end{tabular}}
-    \caption{\rev{Frequency of simulations in which both agents place less than $0.01$ probability mass on suboptimal actions across all states, averaged across bias levels in each interval ($1000$ simulations per bias).}}
-    \label{tab:eps-greedy}
-\end{table}""")
-open(joinpath(FIG_DIR, "frequency_nash_eps_greedy.tex"), "w") do file
-	write(file, join(lines, "\n"))
+write_nash_table("frequency_nash_eps_greedy.tex", header, table_rows, "eps-greedy")
+
+# ---- discounting table (from output/basecase and output/discounting) ----
+println("\n[paper figures] discounting table (output/basecase, output/discounting)")
+config_discounting, data_discounting = read_data(data_subdir(joinpath(ROOT, "output/discounting")))
+header = raw"""
+\begin{table}[H]
+    \centering
+    \rev{\begin{tabular}{ccccccc}
+        \toprule
+        & \multicolumn{6}{c}{$b$} \\
+        \cmidrule(lr){2-7}
+        $\gamma$ & $0.0$ & $(0.0, 0.1]$ & $(0.1, 0.2]$ & $(0.2, 0.3]$ & $(0.3, 0.4]$ & $(0.4, 0.5]$ \\
+        \midrule"""
+table_rows = [(raw"$0$ (baseline)", data_sto), (string(raw"$", config_discounting["delta"], raw"$"), data_discounting)]
+write_nash_table("frequency_nash_discounting.tex", header, table_rows, "discounting")
+
+# numbers reported in the text for the positive discount factor
+tol = 1f-6
+_, best_nash = get_equilibria(length(set_biases))
+posterior_mean_variance = cat(data_discounting["posterior_mean_variance"]...,dims=2)
+is_more_informative = posterior_mean_variance .> best_nash["posterior_mean_variance"]' .+ tol
+println("frequency more informative than the optimal equilibrium for b in (0.2,0.3]: ", mean(is_more_informative[:,0.2f0 .< set_biases .<= 0.3f0]))
+is_high_bias = set_biases .> 0.3f0
+println("frequency more informative than babbling for b > 0.3: ", mean(is_more_informative[:,is_high_bias]))
+for agent in ("s", "r")
+	mass_on_suboptim = cat(data_discounting["max_mass_on_suboptim_$agent"]...,dims=2)
+	println("frequency of approximate best replies for b > 0.3 ($agent): ", mean(mass_on_suboptim[:,is_high_bias] .< gtol))
 end
+reward_s = cat(data_discounting["expected_reward_s"]...,dims=2)
+reward_r = cat(data_discounting["expected_reward_r"]...,dims=2)
+is_better_s = reward_s .> data_discounting["babbling_reward_s"]' .+ tol
+is_better_r = reward_r .> data_discounting["babbling_reward_r"]' .+ tol
+println("frequency both agents better off than under babbling for b > 0.3: ", mean(is_better_s[:,is_high_bias] .& is_better_r[:,is_high_bias]))
 
 # ---- visits via exploration (from output/visits) ----
-# visits panel size: 2x5 panel 2.64cm x 2.68cm
 println("\n[paper figures] visits via exploration (output/visits)")
 set_biases = [0.0f0, 0.025f0, 0.075f0, 0.175f0, 0.375f0]
-make_visits(data_subdir(joinpath(ROOT, "output/visits"));
-	visits_w = 0.264, visits_h = 0.268)
+make_visits(data_subdir(joinpath(ROOT, "output/visits")))
 
 println("\n[paper figures] done -> $FIG_DIR")
