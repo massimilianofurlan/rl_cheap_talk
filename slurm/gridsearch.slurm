@@ -9,4 +9,4 @@
 module purge
 module load Julia/1.9.0-linux-x86_64
 
-srun julia --threads 48 --check-bounds no scripts/run_grid.jl -c gridsearch -n 6 -o out_grid_search -N 1000
+srun julia --threads 48 --check-bounds no scripts/run_hyperparameter_grid.jl -c gridsearch -n 6 -o output/hyperparameter_grid -N 1000

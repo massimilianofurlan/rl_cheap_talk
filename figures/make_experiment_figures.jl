@@ -1,17 +1,17 @@
 # builds all figures for one output directory (from run_experiment.jl)
 # usage: navigate to 'rl_cheap_talk', run
-#   julia --threads NUM_THREADS scripts/make_figures.jl -i INPUT_DIR
+#   julia --threads NUM_THREADS figures/make_experiment_figures.jl -i INPUT_DIR
 
 using PGFPlotsX
 using StatsBase
 using Base.Threads
 using Printf
 
-include(joinpath(pwd(),"scripts/plots.jl"))
-include(joinpath(pwd(),"scripts/read_data.jl"))
+include(joinpath(pwd(),"figures/plots.jl"))
+include(joinpath(pwd(),"figures/read_data.jl"))
 
 # preamble and default aspect ratio. `ratio` is a module global (plots.jl reads it);
-# paper_figures.jl overrides it and the sizing globals for the paper figures
+# make_paper_figures.jl overrides it and the sizing globals for the paper figures
 push!(PGFPlotsX.CUSTOM_PREAMBLE, "\\usepgfplotslibrary{fillbetween}")
 push!(PGFPlotsX.CUSTOM_PREAMBLE, "\\usetikzlibrary{calc}")
 ratio = 4/3
@@ -20,7 +20,7 @@ ratio = 4/3
 #   main_height / error_height : axis heights for the main line plots / the 2x2 error panels
 #   save_dir / pdf_dir         : where to write the .tikz / .pdf
 #   names                      : nothing -> save all under their own names; Dict -> renamed subset
-# layout kwargs (cmp_*, expected_hsep): paper_figures.jl passes tighter values for the paper
+# layout kwargs (cmp_*, expected_hsep): make_paper_figures.jl passes tighter values for the paper
 function make_figures(data_dir, data = nothing; step_bias = 0.01f0,
 						main_height = 0.35, error_height = 0.35 * ratio^-1,
 						cmp_panel = raw"0.25\linewidth", cmp_gap = "50pt",
@@ -33,7 +33,7 @@ function make_figures(data_dir, data = nothing; step_bias = 0.01f0,
 
 # set of biases (global: read_data and helpers read it from module scope)
 global set_biases = collect(0.00f0:step_bias:0.5f0)
-# spec id from the out_* dir name (get_title_equation reads script_config["in_dir"])
+# spec id from the output/* dir name (get_title_equation reads script_config["in_dir"])
 global script_config = Dict("in_dir" => basename(dirname(data_dir)))
 
 # read data and compute equilibria
@@ -489,7 +489,7 @@ end  # make_figures
 
 # command-line entry: build all figures for the -i dir
 if abspath(PROGRAM_FILE) == @__FILE__
-	script_config = parse_commandline("out_basecase", 0.01f0)
+	script_config = parse_commandline("output/basecase", 0.01f0)
 	input_dir = joinpath(pwd(), script_config["in_dir"])
 	dirs = readdir(input_dir, join = true)
 	dirs = dirs[isdir.(dirs)]

@@ -1,5 +1,5 @@
 # main experiment driver: runs N simulations for each bias in [0.0,0.5] under one config
-# output dir feeds make_figures.jl. usage (from 'rl_cheap_talk'):
+# output dir feeds make_experiment_figures.jl. usage (from 'rl_cheap_talk'):
 #   julia --threads NUM_THREADS scripts/run_experiment.jl -c CONFIG_SECTION -o OUT_DIR
 # CONFIG_SECTION is a section of config.toml; run with --help for all options
 

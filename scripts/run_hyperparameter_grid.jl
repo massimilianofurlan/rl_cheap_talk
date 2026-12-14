@@ -1,7 +1,7 @@
 # runs N simulations for each bias in [0.0,0.5] over the (alpha, lambda) grid (learning rate
-# and exploration decay), defined in grid_config.jl. used only for the paper's grid figures.
+# and exploration decay), defined in config.toml. used only for the paper's grid figures.
 # usage (from 'rl_cheap_talk'):
-#   julia --threads NUM_THREADS scripts/run_grid.jl -c CONFIGSECTION -o OUT_DIR
+#   julia --threads NUM_THREADS scripts/run_hyperparameter_grid.jl -c CONFIGSECTION -o OUT_DIR
 # CONFIGSECTION is a section of config.toml; run with --help for all options
 
 using TOML
@@ -83,7 +83,9 @@ const out_dir = config["out_dir"]
 const configsection = config["config"]
 
 # (alpha, lambda) grid: set_alpha / set_lambda
-include(joinpath(pwd(), "scripts/grid_config.jl"))
+const grid = TOML.parsefile("config.toml")["hyperparameter_grid"]
+const set_alpha = Float32.(grid["alpha"])
+const set_lambda = Float32.(grid["expl_decay"])
 
 function modify_config_section(new_values)
     # modify config section with new values

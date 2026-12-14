@@ -83,7 +83,7 @@ macro names(arg...) string.(arg) end
 include("rl_agents.jl")
 include("analysis.jl")
 include("nash.jl")
-include("scripts/plots.jl")
+include("figures/plots.jl")
 
 # figure settings
 push!(PGFPlotsX.CLASS_OPTIONS, "11pt")
@@ -122,9 +122,9 @@ function parse_commandline()
             default = 0.00025
             range_tester = x -> x > 0
         "--in_dir", "-i"
-            help = "directory containing the simulation runs (default: out_<n_states>states)"
+            help = "directory containing the simulation runs (default: output/<n_states>states)"
         "output_dir"
-            default = joinpath(@__DIR__, "out_aqre")
+            default = joinpath(@__DIR__, "output/aqre")
             help = "figure output directory"
     end
     return parse_args(arg_settings)
@@ -1036,6 +1036,6 @@ function main(input_dir::String, output_dir::String)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    input_dir = something(args["in_dir"], joinpath(@__DIR__, "out_$(n_states)states"))
+    input_dir = something(args["in_dir"], joinpath(@__DIR__, "output/$(n_states)states"))
     main(abspath(input_dir), abspath(args["output_dir"]))
 end

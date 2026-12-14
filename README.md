@@ -67,7 +67,7 @@ This repository contains the code for [*"D. Condorelli, M. Furlan (2024). Cheap 
     After running the script, TikZ plots can be generated using
 
     ```bash
-    julia --threads=auto scripts/make_figures.jl --in_dir=OUT_DIR --step_bias=0.01
+    julia --threads=auto figures/make_experiment_figures.jl --in_dir=OUT_DIR --step_bias=0.01
     ```
 
     where ```OUT_DIR``` must match the output folder of the previous command. Also the increment in the bias must match che one used in the previous command.

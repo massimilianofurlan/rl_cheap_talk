@@ -1,13 +1,13 @@
 
 quantile_(data, alpha; dims = :) = mapslices(x -> quantile(x, alpha), data, dims=1)
 
-# figure sizing (module globals). defaults give \linewidth output; paper_figures.jl flips to
+# figure sizing (module globals). defaults give \linewidth output; make_paper_figures.jl flips to
 # absolute cm w/ scale only axis. plot_policy heatmaps build their own axis (untouched)
 plot_unit = raw"\linewidth"
 plot_unit_scale = 1
 plot_scale_only_axis = false
 
-# line styling (module globals). paper_figures.jl overrides these for the paper figures;
+# line styling (module globals). make_paper_figures.jl overrides these for the paper figures;
 # titles and labels are not set here
 lw_value = "1.8pt"             # benchmark + grey equilibria lines (paper: 2.5pt)
 lw_modal = "1pt"               # modal outcome (blue) line (paper: 1.3pt)
@@ -275,16 +275,16 @@ end
 # the baseline. fourth/absolute collapse u_S/u_R into a single u_i(.) form
 function get_title_equation()
 	labels = Dict(
-		"out_3states"       => raw"$|\Theta| = 3$",
-		"out_9states"       => raw"$|\Theta| = 9$",
-		"out_less_messages" => raw"$|M| = 3$",
-		"out_more_messages" => raw"$|M| = 9$",
-		"out_less_actions"  => raw"$|A| = 9$",
-		"out_more_actions"  => raw"$|A| = 21$",
-		"out_increasing"    => raw"$p(\theta_k)=2k / (n(n+1))$",
-		"out_decreasing"    => raw"$p(\theta_k)=2 (n-k+1) / (n(n+1))$",
-		"out_fourthpower"   => raw"$u_i(\theta,a) = -( \, \cdot \, )^4$",
-		"out_power32"       => raw"$u_i(\theta,a) = -| \, \cdot \, |^{3/2}$",
+		"3states"       => raw"$|\Theta| = 3$",
+		"9states"       => raw"$|\Theta| = 9$",
+		"less_messages" => raw"$|M| = 3$",
+		"more_messages" => raw"$|M| = 9$",
+		"less_actions"  => raw"$|A| = 9$",
+		"more_actions"  => raw"$|A| = 21$",
+		"increasing"    => raw"$p(\theta_k)=2k / (n(n+1))$",
+		"decreasing"    => raw"$p(\theta_k)=2 (n-k+1) / (n(n+1))$",
+		"fourthpower"   => raw"$u_i(\theta,a) = -( \, \cdot \, )^4$",
+		"power32"       => raw"$u_i(\theta,a) = -| \, \cdot \, |^{3/2}$",
 	)
 	return get(labels, script_config["in_dir"], "")
 end

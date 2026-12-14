@@ -85,7 +85,7 @@ function parse_commandline()
     end
     # default output directory for stochastic and deterministic runs
     if parsed_args["out_dir"] == nothing
-        parsed_args["out_dir"] = parsed_args["deterministic"] ? "out_det" : "out_sto"
+        parsed_args["out_dir"] = parsed_args["deterministic"] ? "output/det" : "output/sto"
     end
     return parsed_args
 end

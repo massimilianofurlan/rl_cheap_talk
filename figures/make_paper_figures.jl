@@ -1,18 +1,17 @@
-# builds the paper figures, at fixed cm sizes, into paper_figures/. reuses make_figures
-# (make_figures.jl) for the per-directory figures, make_grid_figures for the (alpha,lambda) grid,
+# builds the paper figures, at fixed cm sizes, into output/paper_figures/. reuses make_figures
+# (make_experiment_figures.jl) for the per-directory figures, make_grid_figures for the (alpha,lambda) grid,
 # and make_policy_s_dist for the baseline comparison between stochastic and deterministic dynamics.
 # also writes the eps-greedy table (frequency of gamma nash by bias interval) as a .tex table.
-# reads existing out_*/ data, run make_all_figures.sh if stale
-# usage (from the rl_cheap_talk dir): julia --threads 8 scripts/paper_figures.jl [OUTDIR | -o OUTDIR]
-#   e.g. -o ../revision/figures writes the tikz into the figures directory (default: paper_figures/)
+# reads existing output/*/ data
+# usage (from the rl_cheap_talk dir): julia --threads 8 figures/make_paper_figures.jl [OUTDIR | -o OUTDIR]
+#   e.g. -o ../revision/figures writes the tikz into the figures directory (default: output/paper_figures/)
 
 using PGFPlotsX
 using StatsBase
 using Base.Threads
 using Printf
 
-include(joinpath(pwd(), "scripts/make_figures.jl"))   # provides make_figures (+ plots.jl, read_data.jl)
-include(joinpath(pwd(), "scripts/grid_config.jl"))    # (alpha, lambda) grid (set_alpha / set_lambda)
+include(joinpath(pwd(), "figures/make_experiment_figures.jl"))   # provides make_figures (+ plots.jl, read_data.jl)
 
 # capture repo root now: generating pdfs (latex) changes the working dir, so pwd() is
 # unreliable after the first figure. all paths below use ROOT
@@ -36,7 +35,7 @@ lw_value = "2.5pt"             # benchmark + grey equilibria lines
 lw_modal = "1.3pt"             # modal outcome (blue) line
 jump_value = "jump mark right"  # value lines step right (modal lines stay left, set in make_figures)
 
-# build the two paper grid figures from input_dir (out_grid_search); grids are paper-only
+# build the two paper grid figures from input_dir (output/hyperparameter_grid); grids are paper-only
 #   grid_pmv_*  : per-panel size of the posterior-mean-variance 3x3 grid
 #   grid_nash_* : per-panel size of the frequency-of-nash 5x5 grid
 #   names       : nothing -> save both; Dict -> save renamed subset
@@ -49,6 +48,10 @@ function make_grid_figures(input_dir; step_bias = 0.01f0,
 
 global set_biases = collect(0.00f0:step_bias:0.5f0)
 n_biases, n_simulations = length(set_biases), 1000
+grid = TOML.parsefile(joinpath(ROOT, "config.toml"))["hyperparameter_grid"]
+set_alpha = Float32.(grid["alpha"])
+set_lambda = Float32.(grid["expl_decay"])
+n_alpha, n_lambda = length(set_alpha), length(set_lambda)
 
 posterior_mean_variance = fill(NaN, n_alpha, n_lambda, n_simulations, n_biases);
 expected_reward_s = fill(NaN, n_alpha, n_lambda, n_simulations, n_biases);
@@ -239,7 +242,7 @@ end  # make_policy_s_dist
 
 const STEP_BIAS  = 0.005f0                                            # baseline + robustness + eps-greedy
 
-# output dir from args: -o/--outdir OUTDIR, -o=OUTDIR, or bare positional (default paper_figures/)
+# output dir from args: -o/--outdir OUTDIR, -o=OUTDIR, or bare positional (default output/paper_figures/)
 # relative paths resolve against ROOT (latex moves the working dir during pdf generation)
 function parse_outdir(args, default)
 	out = default
@@ -258,7 +261,7 @@ function parse_outdir(args, default)
 	return isabspath(out) ? out : abspath(joinpath(ROOT, out))
 end
 
-const FIG_DIR    = parse_outdir(ARGS, "paper_figures")               # tikz + pdf output
+const FIG_DIR    = parse_outdir(ARGS, "output/paper_figures")               # tikz + pdf output
 const PDF_DIR    = joinpath(FIG_DIR, "pdf")
 
 # heights (fractional unit; x10 -> cm)
@@ -266,7 +269,7 @@ const H_MAIN  = 0.35         # 3.5000 cm  (baseline expected_rewards, posterior_
 const H_ROB   = 0.2625       # 2.6250 cm  (robustness expected_rewards panels)
 const H_ERROR = 0.35 * ratio / 2   # 2.8316 cm  (optimization_errors 2x2 panels; = width/2)
 
-# the single parameter sub-directory inside an out_* directory (what read_data expects)
+# the single parameter sub-directory inside an output/* directory (what read_data expects)
 function data_subdir(out_dir)
 	subs = filter(isdir, readdir(out_dir, join = true))
 	subs = setdiff(subs, joinpath.(out_dir, ["pdf", "temp", "tikz"]))
@@ -287,10 +290,10 @@ reward_legend = TikzPicture(raw"\fontencoding{T1}\fontfamily{lmr}\fontsize{10.95
 pgfsave(joinpath(FIG_DIR, "legend_expected_rewards.tikz"), reward_legend)
 pgfsave(joinpath(PDF_DIR, "legend_expected_rewards.pdf"), reward_legend)
 
-# ---- baseline figures (from out_basecase) ----
-println("\n[paper figures] baseline (out_basecase)")
+# ---- baseline figures (from output/basecase) ----
+println("\n[paper figures] baseline (output/basecase)")
 set_biases = collect(0.00f0:STEP_BIAS:0.5f0)
-sto_dir = data_subdir(joinpath(ROOT, "out_basecase"))
+sto_dir = data_subdir(joinpath(ROOT, "output/basecase"))
 _, data_sto = read_data(sto_dir)
 make_figures(sto_dir, data_sto;
 	step_bias = STEP_BIAS, main_height = H_MAIN, error_height = H_ERROR, expected_hsep = "72pt",
@@ -307,23 +310,23 @@ make_figures(sto_dir, data_sto;
 		"state_action_distribution_learned_vs_equilibria" => "state_action_distribution_learned_vs_equilibria",
 	))
 
-# ---- sender policy distribution (from out_basecase and out_basecase_det) ----
-println("\n[paper figures] sender policy distribution (out_basecase, out_basecase_det)")
-_, data_det = read_data(data_subdir(joinpath(ROOT, "out_basecase_det")))
+# ---- sender policy distribution (from output/basecase and output/basecase_det) ----
+println("\n[paper figures] sender policy distribution (output/basecase, output/basecase_det)")
+_, data_det = read_data(data_subdir(joinpath(ROOT, "output/basecase_det")))
 make_policy_s_dist(data_sto, data_det)
 
-# ---- robustness figures: out_* directory => paper figure name ----
+# ---- robustness figures: output/* directory => paper figure name ----
 robustness = [
-	("out_3states",       "expected_rewards_3states"),
-	("out_9states",       "expected_rewards_9states"),
-	("out_less_messages", "expected_rewards_3messages"),
-	("out_more_messages", "expected_rewards_9messages"),
-	("out_less_actions",  "expected_rewards_9actions"),
-	("out_more_actions",  "expected_rewards_21actions"),
-	("out_power32",       "expected_rewards_power32"),
-	("out_fourthpower",   "expected_rewards_fourth"),
-	("out_increasing",    "expected_rewards_increasing"),
-	("out_decreasing",    "expected_rewards_decreasing"),
+	("output/3states",       "expected_rewards_3states"),
+	("output/9states",       "expected_rewards_9states"),
+	("output/less_messages", "expected_rewards_3messages"),
+	("output/more_messages", "expected_rewards_9messages"),
+	("output/less_actions",  "expected_rewards_9actions"),
+	("output/more_actions",  "expected_rewards_21actions"),
+	("output/power32",       "expected_rewards_power32"),
+	("output/fourthpower",   "expected_rewards_fourth"),
+	("output/increasing",    "expected_rewards_increasing"),
+	("output/decreasing",    "expected_rewards_decreasing"),
 ]
 for (out, paper_name) in robustness
 	println("\n[paper figures] robustness ($out -> $paper_name)")
@@ -333,10 +336,10 @@ for (out, paper_name) in robustness
 		names = Dict("expected_rewards" => paper_name))
 end
 
-# ---- grids (from out_grid_search) ----
+# ---- grids (from output/hyperparameter_grid) ----
 # grid panel sizes: 3x3 panel 4.3147cm x 2.6667cm ; 5x5 panel 2.5cm x 1.25cm
-println("\n[paper figures] grids (out_grid_search)")
-make_grid_figures(joinpath(ROOT, "out_grid_search");
+println("\n[paper figures] grids (output/hyperparameter_grid)")
+make_grid_figures(joinpath(ROOT, "output/hyperparameter_grid");
 	grid_pmv_w = 0.43147, grid_pmv_h = 0.26667,
 	grid_nash_w = 0.25,   grid_nash_h = 0.125,
 	save_dir = FIG_DIR, pdf_dir = PDF_DIR,
@@ -345,13 +348,13 @@ make_grid_figures(joinpath(ROOT, "out_grid_search");
 		"grid_frequency_nash"          => "grid_frequency_nash",
 	))
 
-# ---- eps-greedy table (from out_basecase and out_eps_greedy_alpha_*) ----
-println("\n[paper figures] eps-greedy table (out_basecase, out_eps_greedy_alpha_*)")
+# ---- eps-greedy table (from output/basecase and output/epsilon_greedy) ----
+println("\n[paper figures] eps-greedy table (output/basecase, output/epsilon_greedy)")
 set_biases = collect(0.00f0:STEP_BIAS:0.5f0)
 # rows: exploration method, alpha, data
 table_rows = [("Softmax (baseline)", 0.1, data_sto)]
 for alpha in [0.1, 0.01, 0.005, 0.001]
-	_, data_eps = read_data(data_subdir(joinpath(ROOT, "out_eps_greedy_alpha_$alpha")))
+	_, data_eps = read_data(joinpath(ROOT, "output/epsilon_greedy", "$(alpha)_$(alpha)_2.5e-6_2.5e-6_0.5_0.5_random"))
 	push!(table_rows, (raw"$\varepsilon$-greedy", alpha, data_eps))
 end
 # columns: b = 0, then bias intervals (lo, hi]
