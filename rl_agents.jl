@@ -21,7 +21,7 @@ function run_simulation(Q_s::Array{Float32,2}, Q_r::Array{Float32,2}; rng::Merse
         Q_r = update_q(Q_r, m, a, reward_r, alpha_r)                        # update Q-matrix of receiver
         n_s = is_approx_unchanged(policy_s, policy_s_, n_s)                 # if policy approx unchanged increment else reset
         n_r = is_approx_unchanged(policy_r, policy_r_, n_r)                 # if policy approx unchanged increment else reset
-        min(n_s, n_r) == convergence_threshold && return Q_s, Q_r, ep, n_visits, N_s, N_r
+        min(n_s, n_r) == convergence_threshold && return Q_s, Q_r, ep, n_visits, N_s, N_r  # break if policies have converged
     end
     return Q_s, Q_r, n_max_episodes, n_visits, N_s, N_r
 end
