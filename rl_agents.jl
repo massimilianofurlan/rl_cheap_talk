@@ -1,40 +1,29 @@
 
 # play and learn: training 
 
-function run_stochastic(Q_s::Array{Float32,2}, Q_r::Array{Float32,2}; rng::MersenneTwister=MersenneTwister())
-    # main function, runs simulation and returns Q matrices of the agents 
+function run_simulation(Q_s::Array{Float32,2}, Q_r::Array{Float32,2}; rng::MersenneTwister=MersenneTwister())
+    # main function, runs simulation and returns Q matrices of the agents and visit counts
     policy_s, policy_r = get_policy(Q_s, expl0_s), get_policy(Q_r, expl0_r) # initialize policies
     policy_s_, policy_r_ = copy(policy_s), copy(policy_r)                   # copy of agents policies to asess convergence
     n_r, n_s = 0, 0                                                         # n_s, s_r count episodes w/ similar policy
+    n_visits = zeros(Int32, n_states, n_messages, n_actions)                # visits: n_visits[t,m,a]
+    N_s = zeros(Int32, n_states, n_messages)                                # exploration visits sender: N_s[t,m]
+    N_r = zeros(Int32, n_messages, n_actions)                               # exploration visits receiver: N_r[m,a]
     for ep in 1:n_max_episodes
         t = sample_(rng, p_t)                                               # draw state of the world from prior
         m = get_action(policy_s, Q_s, expl_s[ep], t, rng)                   # update policy and get action of sender
         a = get_action(policy_r, Q_r, expl_r[ep], m, rng)                   # update policy and get action of receiver
+        n_visits[t,m,a] += 1                                                # increment visit count for (t,m,a)
+        N_s[t,m] += maximum_(view(Q_s,t,:)) - Q_s[t,m] > qtol               # increment sender exploration visits
+        N_r[m,a] += maximum_(view(Q_r,m,:)) - Q_r[m,a] > qtol               # increment receiver exploration visits
         reward_s, reward_r = reward_matrix_s[a,t], reward_matrix_r[a,t]     # get utilities
         Q_s = update_q(Q_s, t, m, reward_s, alpha_s)                        # update Q-matrix of sender
         Q_r = update_q(Q_r, m, a, reward_r, alpha_r)                        # update Q-matrix of receiver
         n_s = is_approx_unchanged(policy_s, policy_s_, n_s)                 # if policy approx unchanged increment else reset
         n_r = is_approx_unchanged(policy_r, policy_r_, n_r)                 # if policy approx unchanged increment else reset
-        min(n_s, n_r) == convergence_threshold && return Q_s, Q_r, ep       # break if policies have converged   
+        min(n_s, n_r) == convergence_threshold && return Q_s, Q_r, ep, n_visits, N_s, N_r
     end
-    return Q_s, Q_r, n_max_episodes
-end
-
-function run_deterministic(Q_s::Array{Float32,2}, Q_r::Array{Float32,2}; rng=nothing)
-    # run expected updates and return Q matrices of the agents
-    policy_s, policy_r = get_policy(Q_s, expl0_s), get_policy(Q_r, expl0_r)
-    policy_s_, policy_r_ = copy(policy_s), copy(policy_r)
-    n_r, n_s = 0, 0
-    for ep in 1:n_max_episodes
-        policy_s = get_policy(Q_s, expl_s[ep], policy = policy_s)
-        policy_r = get_policy(Q_r, expl_r[ep], policy = policy_r)
-        Q_s = expected_update_q_s(Q_s, policy_s, policy_r)
-        Q_r = expected_update_q_r(Q_r, policy_s, policy_r)
-        n_s = is_approx_unchanged(policy_s, policy_s_, n_s)
-        n_r = is_approx_unchanged(policy_r, policy_r_, n_r)
-        min(n_s, n_r) == convergence_threshold && return Q_s, Q_r, ep
-    end
-    return Q_s, Q_r, n_max_episodes
+    return Q_s, Q_r, n_max_episodes, n_visits, N_s, N_r
 end
 
 function is_approx_unchanged(policy::Array{Float32,2}, policy_::Array{Float32,2}, n::Int64)
@@ -72,33 +61,6 @@ function update_q(Q::Array{Float32,2}, state::Int64, action::Int64, reward::Floa
     # value iteration:  Q(s,a) <-  (1 - alpha) * Q[state,action] + alpha * reward
     @fastmath Q[state,action] += alpha * (reward - Q[state,action])
     return Q
-end
-
-function expected_update_q_s(Q_s::Array{Float32,2}, policy_s::Array{Float32,2}, policy_r::Array{Float32,2})
-    # expected Q update of sender
-    @fastmath for t in 1:n_states, m in 1:n_messages
-        Q_s_ = Q_s[t,m]
-        cum_sum = 0.0f0
-        for a in 1:n_actions
-            cum_sum += policy_r[m,a] * reward_matrix_s[a,t]
-        end
-        cum_sum -= Q_s_
-        Q_s[t,m] += alpha_s * p_t[t] * policy_s[t,m] * cum_sum
-    end
-    return Q_s
-end
-
-function expected_update_q_r(Q_r::Array{Float32,2}, policy_s::Array{Float32,2}, policy_r::Array{Float32,2})
-    # expected Q update of receiver
-    @fastmath for m in 1:n_messages, a in 1:n_actions
-        Q_r_ = Q_r[m,a]
-        cum_sum = 0.0f0
-        for t in 1:n_states
-            cum_sum += p_t[t] * policy_s[t,m] * (reward_matrix_r[a,t] - Q_r_)
-        end
-        Q_r[m,a] += alpha_r * policy_r[m,a] * cum_sum
-    end
-    return Q_r
 end
 
 function get_action(policy::Array{Float32,2}, Q::Array{Float32,2}, expl::Float32, state::Int64, rng::MersenneTwister)

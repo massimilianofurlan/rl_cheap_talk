@@ -1,10 +1,10 @@
 
 # convergence analysis
-function convergence_analysis(Q_s, Q_r, n_episodes)
+function convergence_analysis(Q_s, Q_r, n_episodes, n_visits, N_s, N_r)
     # analyze experiments at convergence 
 
     # no analysis in raw mode 
-    dict_input = Dict(name => value for (name, value) in zip(@names(Q_s, Q_r, n_episodes), (Q_s, Q_r, n_episodes)))
+    dict_input = Dict(name => value for (name, value) in zip(@names(Q_s, Q_r, n_episodes, n_visits, N_s, N_r), (Q_s, Q_r, n_episodes, n_visits, N_s, N_r)))
     raw && return dict_input
 
     # preallocate arrays
@@ -46,6 +46,10 @@ function convergence_analysis(Q_s, Q_r, n_episodes)
         Q_r[:,:,z] = Q_r[order,:,z]
         policy_s[:,:,z] = policy_s[:,order,z]
         policy_r[:,:,z] = policy_r[order,:,z]
+        # order visit counts
+        n_visits[:,:,:,z] = n_visits[:,order,:,z]
+        N_s[:,:,z] = N_s[:,order,z]
+        N_r[:,:,z] = N_r[order,:,z]
         # local aliases avoid repeated slicing allocations
         Q_s_, Q_r_ = Q_s[:,:,z], Q_r[:,:,z]
         policy_s_, policy_r_ = policy_s[:,:,z], policy_r[:,:,z]

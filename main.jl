@@ -19,7 +19,6 @@ const output_dir, temp_dir = gen_dirs()
 # SETTINGS
 const quiet = config["quiet"]
 const save_ = config["save"]
-const deterministic = config["deterministic"]
 const raw = config["raw"]
 
 # redirect output to devnull if quiet mode
@@ -51,8 +50,6 @@ const reward_matrix_s, reward_matrix_r = gen_reward_matrix()
 # prior distribution 
 const dist_type = config["dist"]
 const p_t = gen_distribution()
-# communication channel
-#const noise::Float32 = config["noise"]
 
 # babbling rewards (receiver randomizes uniformly over pure best replies)
 const babbling_actions = argmax_(reward_matrix_r*p_t)
@@ -93,6 +90,8 @@ const rtol = 0.001f0
 const ptol = 0.001f0
 # tolerance on gamma-nash (gamma < gtol)
 const gtol = 0.01f0
+# tolerance on Q-values (exploration visit if max Q - Q > qtol)
+const qtol = 1f-6
 
 show_experiment_details()
 
@@ -107,23 +106,25 @@ function main()
     Q_s = Array{Float32,3}(undef, n_states, n_messages, n_simulations);
     Q_r = Array{Float32,3}(undef, n_messages, n_actions, n_simulations);
     n_episodes = Array{Int64,1}(undef, n_simulations);
+    n_visits = Array{Int32,4}(undef, n_states, n_messages, n_actions, n_simulations);
+    N_s = Array{Int32,3}(undef, n_states, n_messages, n_simulations);
+    N_r = Array{Int32,3}(undef, n_messages, n_actions, n_simulations);
 
     rngs = [MersenneTwister(z) for z in 1:n_simulations]
     progress = Progress(n_simulations, color=:white, showspeed=true)
 
     # main loop
-    run_simulation = deterministic ? run_deterministic : run_stochastic
     @time Threads.@threads for z in 1:n_simulations
         rng = rngs[z]
         # initialize Q-matrices
         Q0_s, Q0_r = init_agents(rng)
         # run simulation
-        Q_s[:,:,z], Q_r[:,:,z], n_episodes[z] = run_simulation(Q0_s, Q0_r, rng=rng);
+        Q_s[:,:,z], Q_r[:,:,z], n_episodes[z], n_visits[:,:,:,z], N_s[:,:,z], N_r[:,:,z] = run_simulation(Q0_s, Q0_r, rng=rng);
         quiet || next!(progress)
     end
 
     println(stdout, "analyzing outcomes...") 
-    @time results = convergence_analysis(Q_s, Q_r, n_episodes); 
+    @time results = convergence_analysis(Q_s, Q_r, n_episodes, n_visits, N_s, N_r);
 
     println(stdout, "computing statistics...") 
     @time statistics = compute_statistics(set_nash, results)
