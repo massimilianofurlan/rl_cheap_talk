@@ -19,7 +19,6 @@ const output_dir, temp_dir = gen_dirs()
 # SETTINGS
 const quiet = config["quiet"]
 const save_ = config["save"]
-const deterministic = config["deterministic"]
 const raw = config["raw"]
 
 # redirect output to devnull if quiet mode
@@ -51,8 +50,6 @@ const reward_matrix_s, reward_matrix_r = gen_reward_matrix()
 # prior distribution 
 const dist_type = config["dist"]
 const p_t = gen_distribution()
-# communication channel
-#const noise::Float32 = config["noise"]
 
 # babbling rewards (receiver randomizes uniformly over pure best replies)
 const babbling_actions = argmax_(reward_matrix_r*p_t)
@@ -70,9 +67,11 @@ const convergence_threshold = config["convergence_threshold"]
 
 # initialization of Q-matrices
 const q_init = config["q_init"]
-# learning rate: Q <- (1-alpha) * Q + alpha * R
+# learning rates
 const alpha_s::Float32 = config["alpha_s"]
 const alpha_r::Float32 = config["alpha_r"]
+# discount factor
+const delta::Float32 = config["delta"]
 
 # policies
 const policy_type = config["policy_type"]
@@ -84,8 +83,8 @@ const expl_decay_r::Float32 = config["expl_decay_r"]
 const expl0_s::Float32 = config["expl0_s"]
 const expl0_r::Float32 = config["expl0_r"]
 # exploration decay
-const expl_s = [max(expl0_s * exp_(-expl_decay_s*(ep-1)), 1f-30) for ep in 1:n_max_episodes]
-const expl_r = [max(expl0_r * exp_(-expl_decay_r*(ep-1)), 1f-30) for ep in 1:n_max_episodes]
+const expl_s = [max(expl0_s * exp_(-expl_decay_s*ep), 1f-30) for ep in 1:n_max_episodes]
+const expl_r = [max(expl0_r * exp_(-expl_decay_r*ep), 1f-30) for ep in 1:n_max_episodes]
 
 # tolerance on convergence of policies
 const rtol = 0.001f0
@@ -112,7 +111,6 @@ function main()
     progress = Progress(n_simulations, color=:white, showspeed=true)
 
     # main loop
-    run_simulation = deterministic ? run_deterministic : run_stochastic
     @time Threads.@threads for z in 1:n_simulations
         rng = rngs[z]
         # initialize Q-matrices

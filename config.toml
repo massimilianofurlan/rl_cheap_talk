@@ -8,6 +8,8 @@ q_init = "random"
 # learning rates
 alpha_s = 0.1
 alpha_r = 0.1
+# discount factor
+delta = 0.95
 # policy type (softmax, eps-greedy)
 policy_type = "softmax"
 # exploration decay
@@ -26,6 +28,8 @@ q_init = "random"
 # learning rates
 alpha_s = 0.10
 alpha_r = 0.10
+# discount factor
+delta = 0.95
 # policy type (softmax, eps-greedy)
 policy_type = "softmax"
 # exploration decay
@@ -45,6 +49,8 @@ q_init = "random"
 # learning rates
 alpha_s = 0.10
 alpha_r = 0.10
+# discount factor
+delta = 0.95
 # policy type (softmax, eps-greedy)
 policy_type = "eps-greedy"
 # exploration decay
@@ -64,6 +70,8 @@ q_init = "random"
 # learning rates
 alpha_s = 0.05
 alpha_r = 0.05
+# discount factor
+delta = 0.95
 # policy type (softmax, eps-greedy)
 policy_type = "softmax"
 # exploration decay
