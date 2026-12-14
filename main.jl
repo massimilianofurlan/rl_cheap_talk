@@ -82,7 +82,7 @@ const expl_decay_s::Float32 = config["expl_decay_s"]
 const expl_decay_r::Float32 = config["expl_decay_r"]
 const expl0_s::Float32 = config["expl0_s"]
 const expl0_r::Float32 = config["expl0_r"]
-# exploration decay
+# exploration decay (expl_s[ep] and expl_r[ep] for period ep+1)
 const expl_s = [max(expl0_s * exp_(-expl_decay_s*ep), 1f-30) for ep in 1:n_max_episodes]
 const expl_r = [max(expl0_r * exp_(-expl_decay_r*ep), 1f-30) for ep in 1:n_max_episodes]
 

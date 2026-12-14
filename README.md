@@ -7,7 +7,7 @@ This branch contains the code for the simulations with a positive discount facto
 Installation is as in the main branch. To run a batch of simulations use
 
 ```bash
-julia --threads=auto --check-bounds=no main.jl -c=basecase -n=6 -N=1000 -b=BIAS -o=OUT_DIR
+julia --threads=auto --check-bounds=no main.jl -c=basecase -n=6 -N=1000 -b=BIAS -o=OUT_DIR -s
 ```
 
 Replace ```BIAS``` with the sender's bias and ```OUT_DIR``` with the desired name for the output directory. The discount factor is the entry ```delta``` in the [config](config.toml) file. Tables are generated from the main branch.
