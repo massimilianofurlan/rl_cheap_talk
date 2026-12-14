@@ -1,6 +1,7 @@
 # builds the paper figures, at fixed cm sizes, into output/paper_figures/. reuses make_figures
 # (make_experiment_figures.jl) for the per-directory figures, make_grid_figures for the (alpha,lambda) grid,
-# and make_policy_s_dist for the baseline comparison between stochastic and deterministic dynamics.
+# make_policy_s_dist for the baseline comparison between stochastic and deterministic dynamics,
+# and make_visits for the visits via exploration (simulations of the exploration-visits branch).
 # also writes the eps-greedy table (frequency of gamma nash by bias interval) as a .tex table.
 # reads existing output/*/ data
 # usage (from the rl_cheap_talk dir): julia --threads 8 figures/make_paper_figures.jl [OUTDIR | -o OUTDIR]
@@ -240,6 +241,134 @@ return nothing
 
 end  # make_policy_s_dist
 
+# build the visits figure from input_dir (output/visits), simulations of the exploration-visits branch
+#   visits_* : per-panel size of the 2x5 grid
+function make_visits(input_dir; visits_w = 0.264, visits_h = 0.268)
+
+n_biases, n_simulations = length(set_biases), 1000
+# tolerance on payoff losses (qtol in the exploration-visits branch)
+qtol = 1f-6
+
+expl_visits_s = zeros(Int64, n_states, n_messages, n_simulations, n_biases);
+expl_visits_r = zeros(Int64, n_messages, n_actions, n_simulations, n_biases);
+payoff_loss_s = fill(NaN32, n_states, n_messages, n_simulations, n_biases);
+payoff_loss_r = fill(NaN32, n_messages, n_actions, n_simulations, n_biases);
+estimation_error_s = fill(NaN32, n_states, n_messages, n_simulations, n_biases);
+estimation_error_r = fill(NaN32, n_messages, n_actions, n_simulations, n_biases);
+least_expl_loss_s = fill(NaN32, n_simulations, n_biases);
+least_expl_loss_r = fill(NaN32, n_simulations, n_biases);
+
+for bias_idx in 1:n_biases
+	# some variables must be global
+	global bias = set_biases[bias_idx]
+	dir = joinpath(input_dir, join([n_states, n_actions, n_messages, bias, loss_type, dist_type], "_"))
+	config = load(joinpath(dir,"config.jld2"))
+	global reward_matrix_s, reward_matrix_r = gen_reward_matrix()
+	global get_policy = config["policy_type"] == "eps-greedy" ? get_epsgreedy_policy : get_softmax_policy
+	results = load(joinpath(dir,"results.jld2"))
+	Q_s = results["Q_s"]
+	Q_r = results["Q_r"]
+	expl_visits_s[:,:,:,bias_idx] .= results["N_s"]
+	expl_visits_r[:,:,:,bias_idx] .= results["N_r"]
+
+	for z in 1:n_simulations
+		# get policies at convergence
+		policy_s = get_policy(Q_s[:,:,z], 1f-30)
+		policy_r = get_policy(Q_r[:,:,z], 1f-30)
+		# get true q-matrices
+		q_s = get_q_s(policy_r)
+		q_r = get_q_r(policy_s)
+		# compute payoff loss wrt best reply to opponent's policy at convergence
+		payoff_loss_s[:,:,z,bias_idx] = maximum(q_s, dims=2) .- q_s
+		payoff_loss_r[:,:,z,bias_idx] = maximum(q_r, dims=2) .- q_r
+		# compute estimation error of the Q-values
+		estimation_error_s[:,:,z,bias_idx] = abs.(Q_s[:,:,z] .- q_s)
+		estimation_error_r[:,:,z,bias_idx] = abs.(Q_r[:,:,z] .- q_r)
+		# get off path messages, their pairs are left out w/ a NaN payoff loss (all pairs of the sender are on path)
+		off_path_messages = get_off_path_messages(policy_s)
+		payoff_loss_r[off_path_messages,:,z,bias_idx] .= NaN
+		# payoff loss at the least explored on-path pair
+		least_expl_loss_s[z,bias_idx] = payoff_loss_s[:,:,z,bias_idx][argmin(expl_visits_s[:,:,z,bias_idx])]
+		least_expl_loss_r[z,bias_idx] = payoff_loss_r[.!off_path_messages,:,z,bias_idx][argmin(expl_visits_r[.!off_path_messages,:,z,bias_idx])]
+	end
+end
+
+mid_idx = cld(n_biases, 2)   # middle column, w/ the x label and the legend
+axis_style = "major tick length=2pt, title style={yshift=-2pt}"
+# x tick labels: best replies, then the payoff loss intervals
+xticklabel = [raw"$0.00$", raw"$(0.00,0.25]$", raw"$(0.25,0.50]$", raw"$(0.50,0.75]$", raw"$(0.75,1.00]$", raw"$(1.00,1.25]$"]
+
+pls_expl_visits = Axis[]
+pls_estimation_error = Axis[]
+for bias_idx in 1:n_biases
+	title_ = set_biases[bias_idx] == 0 ? raw"$b = 0$" : string(raw"$b = ",set_biases[bias_idx],raw"$")
+
+	# VISITS VIA EXPLORATION (in thousands, average solid and minimum dashed)
+	# smaller squares and white marks, so that all marks look the same size
+	pl_expl_visits = plot_by_payoff_loss(expl_visits_s[:,:,:,bias_idx] ./ 1000, payoff_loss_s[:,:,:,bias_idx];
+									title = title_, xlabel = "", xticklabel = fill("", length(xticklabel)),
+									ylabel = bias_idx == 1 ? raw"visits via\\exploration" : "", ylabel_style = "",
+									color = "red", tol = qtol,
+									ymin = 5, ymax = 250,
+									additional = axis_style,
+									width = visits_w, height = visits_h);
+	pl_expl_visits = plot_by_payoff_loss!(pl_expl_visits, expl_visits_s[:,:,:,bias_idx] ./ 1000, payoff_loss_s[:,:,:,bias_idx]; tol = qtol, min_flag = true, color = "red", style = "densely dashed, thick", mark_size = "1.4pt", mark_fill = "white");
+	pl_expl_visits = plot_by_payoff_loss!(pl_expl_visits, expl_visits_r[:,:,:,bias_idx] ./ 1000, payoff_loss_r[:,:,:,bias_idx]; tol = qtol, color = "blue", mark = "square*", mark_size = "1.36pt");
+	pl_expl_visits = plot_by_payoff_loss!(pl_expl_visits, expl_visits_r[:,:,:,bias_idx] ./ 1000, payoff_loss_r[:,:,:,bias_idx]; tol = qtol, min_flag = true, color = "blue", style = "densely dashed, thick", mark = "square*", mark_size = "1.26pt", mark_fill = "white");
+	# log scale, y tick labels on the first column only
+	push!(pl_expl_visits.options,
+		"ymode = log",
+		"ytick = {5,10,20,40,80,160}",
+		bias_idx == 1 ? raw"yticklabels = {$5$,$10$,$20$,$40$,$80$,$160$}" : raw"yticklabels = \empty",
+	)
+	bias_idx == 1 && push!(pl_expl_visits.options, raw"extra description/.code={\node[anchor=south east, inner sep=1pt] at (axis description cs:0,1) {$\times 10^{3}$};}")
+
+	# MEAN ESTIMATION ERROR
+	pl_estimation_error = plot_by_payoff_loss(estimation_error_s[:,:,:,bias_idx], payoff_loss_s[:,:,:,bias_idx];
+									xlabel = bias_idx == mid_idx ? "payoff loss" : "", xticklabel = xticklabel,
+									ylabel = bias_idx == 1 ? raw"mean estimation\\error" : "", ylabel_style = "",
+									color = "red", tol = qtol,
+									ymin = -0.021, ymax = 0.48,   # ymin below zero, so the marks at zero fit inside the axis box
+									additional = axis_style,
+									width = visits_w, height = visits_h);
+	pl_estimation_error = plot_by_payoff_loss!(pl_estimation_error, estimation_error_r[:,:,:,bias_idx], payoff_loss_r[:,:,:,bias_idx]; tol = qtol, color = "blue", mark = "square*", mark_size = "1.36pt");
+	push!(pl_estimation_error.options, "ytick = {0,.1,.2,.3,.4}")
+	bias_idx != 1 && push!(pl_estimation_error.options, raw"yticklabels = \empty")
+
+	push!(pls_expl_visits, pl_expl_visits)
+	push!(pls_estimation_error, pl_estimation_error)
+end
+
+# legend below the middle panel (larger marks for the agents, lines for the statistics)
+pl_legend = pls_estimation_error[mid_idx]
+add_legend!(pl_legend, "sender", "out_bottom")
+push!(pl_legend, raw"\addlegendimage{red, only marks, mark=*, mark size=1.85pt}")
+add_legend!(pl_legend, "receiver", "out_bottom")
+push!(pl_legend, raw"\addlegendimage{blue, only marks, mark=square*, mark size=1.62pt}")
+add_legend!(pl_legend, "average", "out_bottom")
+push!(pl_legend, raw"\addlegendimage{black, solid, thick, no marks}")
+add_legend!(pl_legend, "minimum", "out_bottom")
+push!(pl_legend, raw"\addlegendimage{black, densely dashed, thick, no marks}")
+# same height for all legend entries
+push!(pl_legend.options, raw"legend style={yshift=-3pt, nodes={text height=1.5ex, text depth=0.5ex}}")
+
+pl_visits = @pgf GroupPlot(
+							{ group_style = { group_size="$n_biases by 2", raw"horizontal sep = 8pt", raw"vertical sep = 9pt" },
+							 }, pls_expl_visits..., pls_estimation_error...);
+pgfsave(joinpath(FIG_DIR, "visits.tikz"), pl_visits)
+pgfsave(joinpath(PDF_DIR, "visits.pdf"), pl_visits)
+
+# numbers reported in the text (sender, receiver), on-path pairs only
+is_on_path_r = .!isnan.(payoff_loss_r)
+println("minimum visits via exploration: ", minimum(expl_visits_s), ", ", minimum(expl_visits_r[is_on_path_r]))
+println("5th percentile of visits via exploration: ", quantile(expl_visits_s[:], 0.05), ", ", quantile(expl_visits_r[is_on_path_r], 0.05))
+freq_loss_s = mean(least_expl_loss_s .> 0.1f0 + qtol)
+freq_loss_r = mean(least_expl_loss_r .> 0.1f0 + qtol)
+println("frequency of payoff loss > 0.1 at the least explored pair: ", freq_loss_s, ", ", freq_loss_r)
+return nothing
+
+end  # make_visits
+
 const STEP_BIAS  = 0.005f0                                            # baseline + robustness + eps-greedy
 
 # output dir from args: -o/--outdir OUTDIR, -o=OUTDIR, or bare positional (default output/paper_figures/)
@@ -391,5 +520,12 @@ push!(lines, raw"""        \bottomrule
 open(joinpath(FIG_DIR, "frequency_nash_eps_greedy.tex"), "w") do file
 	write(file, join(lines, "\n"))
 end
+
+# ---- visits via exploration (from output/visits) ----
+# visits panel size: 2x5 panel 2.64cm x 2.68cm
+println("\n[paper figures] visits via exploration (output/visits)")
+set_biases = [0.0f0, 0.025f0, 0.075f0, 0.175f0, 0.375f0]
+make_visits(data_subdir(joinpath(ROOT, "output/visits"));
+	visits_w = 0.264, visits_h = 0.268)
 
 println("\n[paper figures] done -> $FIG_DIR")

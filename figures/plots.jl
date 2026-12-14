@@ -180,6 +180,49 @@ function plot_partition_dist!(pl, data, set_partitions; legend = "", color = "bl
 	return pl
 end
 
+
+function plot_by_payoff_loss(data, payoff_loss; title = "", xlabel = "payoff loss", ylabel = "", ylabel_style = "rotate=-90", color = "blue",
+						bounds = 0.0:0.25:1.25, xticklabel = bounds, tol = 1f-6, min_flag = false,
+						style = "solid, thick", mark = "*", mark_size = "1.5pt", mark_fill = color,
+						ymin = 0, ymax = 1,
+						width = 0.35*ratio, height = 0.35,
+						additional = "")
+	# x-axis margin = 0.28 of the step, so the marks at the first and last bound fit inside the axis box
+	xpad = 0.28 * step(bounds)
+	# initialize tikz plot
+	pl = init_tikz_axis(title = title, xlabel = xlabel, ylabel = ylabel, ylabel_style = ylabel_style, additional = additional, xmin = bounds[1] - xpad, xmax = bounds[end] + xpad, ymin = ymin, ymax = ymax, width = width, height = height)
+	# add tick options (one tick per bound)
+	xticklabels = join(string.("{", xticklabel, "}"), ",")   # in braces, a label may contain commas
+	push!(pl.options,
+		"enlarge y limits = false",
+		"clip mode = individual",
+		"xtick = {$(join(bounds, ","))}",
+		"xticklabels = {$xticklabels}",
+		"xticklabel style = {rotate=90, anchor=east, inner xsep=2.3pt, inner ysep=0pt}",
+	)
+	pl = plot_by_payoff_loss!(pl, data, payoff_loss; bounds = bounds, tol = tol, min_flag = min_flag, color = color, style = style, mark = mark, mark_size = mark_size, mark_fill = mark_fill)
+	return pl
+end
+
+function plot_by_payoff_loss!(pl, data, payoff_loss; bounds = 0.0:0.25:1.25, tol = 1f-6, min_flag = false, color = "blue",
+													 style = "solid, thick", mark = "*", mark_size = "1.5pt", mark_fill = color)
+	# input: data and payoff loss of each pair (arrays of the same size)
+	# min_flag plots the minimum of the data in place of the average
+
+	# process data (best replies at the first bound, payoff loss in (x-step,x] at each other bound x)
+	val = fill(NaN, length(bounds))
+	for i in 1:length(bounds)
+		is_bin = bounds[i] - step(bounds) + tol .< payoff_loss .<= bounds[i] + tol
+		any(is_bin) || continue
+		val[i] = min_flag ? minimum(data[is_bin]) : mean(data[is_bin])
+	end
+
+	# plot data (the line breaks at bounds w/out pairs)
+	@pgf pl_val = Plot({color = color, style = style, mark = mark, mark_size = mark_size, mark_options = {solid, fill = mark_fill}, unbounded_coords = "jump", line_join = "round", forget_plot}, Table(x = bounds, y = val));
+	push!(pl, pl_val);
+	return pl
+end
+
 function plot_val!(pl, data; legend = "", color = "red", style = "solid", opacity = 1.0, blend_mode="multiply", jump_mark = jump_value, legend_pos = "out_bottom")
 	# plot value on top of existing plot. jump_mark holds the value to the right of each bias
 	# ("jump mark right") or to the left ("jump mark left", used for the modal-outcome lines)
