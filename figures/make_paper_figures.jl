@@ -257,10 +257,10 @@ estimation_error_s = fill(NaN32, n_states, n_messages, n_simulations, n_biases);
 estimation_error_r = fill(NaN32, n_messages, n_actions, n_simulations, n_biases);
 payoff_loss_at_min_N_s = fill(NaN32, n_simulations, n_biases);
 payoff_loss_at_min_N_r = fill(NaN32, n_simulations, n_biases);
-is_nash = falses(n_simulations, n_biases)
+is_mutual_best_reply = falses(n_simulations, n_biases)
 
-# visits to (m,0) when m reveals type 0 and the receiver takes action 0.1
-n_expl_visits_r = Int[]
+# visits to (m,0) when m reveals type 0 and a = 0.1
+N_r_m0 = Int[]
 underestimate_r = Float32[]
 avg_type = Float32[]
 a = findfirst(A .== 0.1f0)
@@ -298,17 +298,18 @@ for bias_idx in 1:n_biases
 		# payoff loss at the least explored on-path pair
 		payoff_loss_at_min_N_s[z,bias_idx] = payoff_loss_s[:,:,z,bias_idx][argmin(N_s[:,:,z,bias_idx])]
 		payoff_loss_at_min_N_r[z,bias_idx] = payoff_loss_r[.!off_path_messages,:,z,bias_idx][argmin(N_r[.!off_path_messages,:,z,bias_idx])]
-		# check for mutual best replies
+		# check for exact mutual best replies
 		mass_on_suboptim_s = get_mass_on_suboptim(policy_s, get_best_reply_s(policy_r))
 		mass_on_suboptim_r = get_mass_on_suboptim(policy_r, get_best_reply_r(policy_s))
-		is_nash[z,bias_idx] = all(iszero, mass_on_suboptim_s) && all(iszero, mass_on_suboptim_r[.!off_path_messages])
+		is_mutual_best_reply[z,bias_idx] = all(iszero, mass_on_suboptim_s) && all(iszero, mass_on_suboptim_r[.!off_path_messages])
 
 		# receiver's error at b = 0.075
-		bias == 0.075f0 && !is_nash[z,bias_idx] || continue
+		bias == 0.075f0 || continue
+		is_mutual_best_reply[z,bias_idx] && continue
 		posterior = get_posterior(policy_s)
 		m = findfirst((posterior[1,:] .== 1) .& (policy_r[:,a] .== 1))
 		m === nothing && continue
-		push!(n_expl_visits_r, N_r[m,1,z,bias_idx])
+		push!(N_r_m0, N_r[m,1,z,bias_idx])
 		push!(underestimate_r, q_r[m,1] - Q_r[m,1,z])
 		# average type over all visits to (m,0)
 		push!(avg_type, mean(T, weights(n_visits[:,m,1,z])))
@@ -385,18 +386,21 @@ println("5th percentile of visits via exploration: ", quantile(N_s[:], 0.05), ",
 freq_loss_s = mean(payoff_loss_at_min_N_s .> 0.1f0 + tol)
 freq_loss_r = mean(payoff_loss_at_min_N_r .> 0.1f0 + tol)
 println("frequency of payoff loss > 0.1 at the least explored pair: ", freq_loss_s, ", ", freq_loss_r)
-println("simulations converging to a Nash equilibrium: ", count(is_nash), " of ", length(is_nash))
-is_nash_ = reshape(is_nash, 1, 1, n_simulations, n_biases)
-for (agent, loss, err) in (("sender", payoff_loss_s, estimation_error_s), ("receiver", payoff_loss_r, estimation_error_r))
-	for (actions, idx) in (("best replies", loss .<= tol), ("payoff loss > 0.3", loss .> 0.3f0 + tol))
-		println("mean estimation error ($agent, $actions), all and Nash: ", mean(err[idx]), ", ", mean(err[idx .& is_nash_]))
-	end
-end
-println("simulations not converging to a Nash equilibrium at b = 0.075: ", count(.!is_nash[:,set_biases .== 0.075f0]))
+println("simulations converging to a Nash equilibrium: ", count(is_mutual_best_reply), " of ", length(is_mutual_best_reply))
+is_mutual_best_reply_ = reshape(is_mutual_best_reply, 1, 1, n_simulations, n_biases)
+is_best_reply_s = payoff_loss_s .<= tol
+is_best_reply_r = payoff_loss_r .<= tol
+println("mean estimation error (best replies, all): ", mean(estimation_error_s[is_best_reply_s]), ", ", mean(estimation_error_r[is_best_reply_r]))
+println("mean estimation error (best replies, Nash): ", mean(estimation_error_s[is_best_reply_s .& is_mutual_best_reply_]), ", ", mean(estimation_error_r[is_best_reply_r .& is_mutual_best_reply_]))
+is_large_loss_s = payoff_loss_s .> 0.3f0 + tol
+is_large_loss_r = payoff_loss_r .> 0.3f0 + tol
+println("mean estimation error (payoff loss > 0.3, all): ", mean(estimation_error_s[is_large_loss_s]), ", ", mean(estimation_error_r[is_large_loss_r]))
+println("mean estimation error (payoff loss > 0.3, Nash): ", mean(estimation_error_s[is_large_loss_s .& is_mutual_best_reply_]), ", ", mean(estimation_error_r[is_large_loss_r .& is_mutual_best_reply_]))
+println("simulations not converging to a Nash equilibrium at b = 0.075: ", count(.!is_mutual_best_reply[:,set_biases .== 0.075f0]))
 println("at b = 0.075, receiver takes action 0.1 following a message revealing type 0: ", length(avg_type))
 if !isempty(avg_type)
 	println("average underestimate of the payoff of action 0: ", mean(underestimate_r))
-	println("visits to (m,0) via exploration: ", extrema(n_expl_visits_r))
+	println("visits to (m,0) via exploration: ", extrema(N_r_m0))
 	println("average type over all visits to (m,0): ", extrema(avg_type))
 end
 
@@ -409,10 +413,17 @@ function write_nash_table(filename, header, table_rows, label)
 	bias_lo = [0.0f0, 0.1f0, 0.2f0, 0.3f0, 0.4f0]
 	bias_hi = [0.1f0, 0.2f0, 0.3f0, 0.4f0, 0.5f0]
 	lines = [header]
-	for (i, (name, data)) in enumerate(table_rows)
+	for i in 1:length(table_rows)
+		name, alpha, data = table_rows[i]
+		line = string("        ", name)
+		if alpha != nothing
+			line = string(line, raw" & $", @sprintf("%.3f", alpha), raw"$")
+		end
 		is_gamma_nash = cat(data["max_max_mass_on_suboptim"]...,dims=2) .< gtol
+		# frequency of gamma nash at b = 0
 		freq_nash = mean(is_gamma_nash[:, set_biases .== 0.0f0])
-		line = string("        ", name, raw" & $", @sprintf("%.2f", freq_nash), raw"$")
+		line = string(line, raw" & $", @sprintf("%.2f", freq_nash), raw"$")
+		# frequency of gamma nash in each bias interval
 		for k in 1:length(bias_lo)
 			freq_nash = mean(is_gamma_nash[:, bias_lo[k] .< set_biases .<= bias_hi[k]])
 			line = string(line, raw" & $", @sprintf("%.2f", freq_nash), raw"$")
@@ -420,12 +431,35 @@ function write_nash_table(filename, header, table_rows, label)
 		push!(lines, string(line, " \\\\"))
 		i == 1 && push!(lines, raw"        \midrule")
 	end
-	push!(lines, raw"        \bottomrule", raw"    \end{tabular}}")
-	push!(lines, raw"    \caption{\rev{Frequency of simulations in which both agents place less than $0.01$ probability mass on suboptimal actions across all states (on-path messages for the receiver), averaged across bias levels in each interval (1000 simulations per bias).}}")
-	push!(lines, string(raw"    \label{tab:", label, "}"), raw"\end{table}")
+	footer = raw"""        \bottomrule
+    \end{tabular}}
+    \caption{\rev{Frequency of simulations in which both agents place less than $0.01$ probability mass on suboptimal actions across all states (on-path messages for the receiver), averaged across bias levels in each interval (1000 simulations per bias).}}
+    \label{tab:LABEL}
+\end{table}"""
+	push!(lines, replace(footer, "LABEL" => label))
 	open(joinpath(FIG_DIR, filename), "w") do file
 		write(file, join(lines, "\n"))
 	end
+end
+
+# numbers reported in the text for the positive discount factor
+function show_discounting_statistics(data; tol = 1f-6)
+	_, best_nash = get_equilibria(length(set_biases))
+	posterior_mean_variance = cat(data["posterior_mean_variance"]...,dims=2)
+	is_more_informative = posterior_mean_variance .> best_nash["posterior_mean_variance"]' .+ tol
+	println("frequency more informative than the optimal equilibrium for b in (0.2,0.3]: ", mean(is_more_informative[:,0.2f0 .< set_biases .<= 0.3f0]))
+	is_high_bias = set_biases .> 0.3f0
+	println("frequency more informative than babbling for b > 0.3: ", mean(is_more_informative[:,is_high_bias]))
+	max_mass_on_suboptim_s = cat(data["max_mass_on_suboptim_s"]...,dims=2)
+	max_mass_on_suboptim_r = cat(data["max_mass_on_suboptim_r"]...,dims=2)
+	freq_best_reply_s = mean(max_mass_on_suboptim_s[:,is_high_bias] .< gtol)
+	freq_best_reply_r = mean(max_mass_on_suboptim_r[:,is_high_bias] .< gtol)
+	println("frequency of approximate best replies for b > 0.3 (sender, receiver): ", freq_best_reply_s, ", ", freq_best_reply_r)
+	reward_s = cat(data["expected_reward_s"]...,dims=2)
+	reward_r = cat(data["expected_reward_r"]...,dims=2)
+	is_better_s = reward_s .> data["babbling_reward_s"]' .+ tol
+	is_better_r = reward_r .> data["babbling_reward_r"]' .+ tol
+	println("frequency both agents better off than under babbling for b > 0.3: ", mean(is_better_s[:,is_high_bias] .& is_better_r[:,is_high_bias]))
 end
 
 const STEP_BIAS  = 0.005f0                                            # baseline + robustness + eps-greedy + discounting
@@ -548,10 +582,10 @@ header = raw"""
         \cmidrule(lr){3-8}
         Exploration method & $\alpha$ & $0.0$ & $(0.0, 0.1]$ & $(0.1, 0.2]$ & $(0.2, 0.3]$ & $(0.3, 0.4]$ & $(0.4, 0.5]$ \\
         \midrule"""
-table_rows = [(string(raw"Softmax (baseline) & $", @sprintf("%.3f", config_sto["alpha_s"]), raw"$"), data_sto)]
+table_rows = [("Softmax (baseline)", config_sto["alpha_s"], data_sto)]
 for alpha in [0.1, 0.01, 0.005, 0.001]
 	_, data_eps = read_data(joinpath(ROOT, "output/epsilon_greedy", "$(alpha)_$(alpha)_2.5e-6_2.5e-6_0.5_0.5_random"))
-	push!(table_rows, (string(raw"$\varepsilon$-greedy & $", @sprintf("%.3f", alpha), raw"$"), data_eps))
+	push!(table_rows, (raw"$\varepsilon$-greedy", alpha, data_eps))
 end
 write_nash_table("frequency_nash_eps_greedy.tex", header, table_rows, "eps-greedy")
 
@@ -567,26 +601,9 @@ header = raw"""
         \cmidrule(lr){2-7}
         $\gamma$ & $0.0$ & $(0.0, 0.1]$ & $(0.1, 0.2]$ & $(0.2, 0.3]$ & $(0.3, 0.4]$ & $(0.4, 0.5]$ \\
         \midrule"""
-table_rows = [(raw"$0$ (baseline)", data_sto), (string(raw"$", config_discounting["delta"], raw"$"), data_discounting)]
+table_rows = [(raw"$0$ (baseline)", nothing, data_sto), (string(raw"$", config_discounting["delta"], raw"$"), nothing, data_discounting)]
 write_nash_table("frequency_nash_discounting.tex", header, table_rows, "discounting")
-
-# numbers reported in the text for the positive discount factor
-tol = 1f-6
-_, best_nash = get_equilibria(length(set_biases))
-posterior_mean_variance = cat(data_discounting["posterior_mean_variance"]...,dims=2)
-is_more_informative = posterior_mean_variance .> best_nash["posterior_mean_variance"]' .+ tol
-println("frequency more informative than the optimal equilibrium for b in (0.2,0.3]: ", mean(is_more_informative[:,0.2f0 .< set_biases .<= 0.3f0]))
-is_high_bias = set_biases .> 0.3f0
-println("frequency more informative than babbling for b > 0.3: ", mean(is_more_informative[:,is_high_bias]))
-for agent in ("s", "r")
-	mass_on_suboptim = cat(data_discounting["max_mass_on_suboptim_$agent"]...,dims=2)
-	println("frequency of approximate best replies for b > 0.3 ($agent): ", mean(mass_on_suboptim[:,is_high_bias] .< gtol))
-end
-reward_s = cat(data_discounting["expected_reward_s"]...,dims=2)
-reward_r = cat(data_discounting["expected_reward_r"]...,dims=2)
-is_better_s = reward_s .> data_discounting["babbling_reward_s"]' .+ tol
-is_better_r = reward_r .> data_discounting["babbling_reward_r"]' .+ tol
-println("frequency both agents better off than under babbling for b > 0.3: ", mean(is_better_s[:,is_high_bias] .& is_better_r[:,is_high_bias]))
+show_discounting_statistics(data_discounting)
 
 # ---- visits via exploration (from output/visits) ----
 println("\n[paper figures] visits via exploration (output/visits)")

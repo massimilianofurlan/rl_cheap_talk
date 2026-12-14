@@ -209,7 +209,7 @@ function plot_by_payoff_loss!(pl, data, payoff_loss; bounds = 0.0:0.25:1.25, tol
 	# input: data and payoff loss of each pair (arrays of the same size)
 	# min_flag plots the minimum of the data in place of the average
 
-	# group by payoff loss (best replies, then intervals (x-step,x])
+	# process data (best replies at 0, then intervals (x-step,x])
 	val = fill(NaN, length(bounds))
 	for i in 1:length(bounds)
 		is_bin = bounds[i] - step(bounds) + tol .< payoff_loss .<= bounds[i] + tol
