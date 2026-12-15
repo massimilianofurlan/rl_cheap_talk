@@ -255,15 +255,6 @@ payoff_loss_s = fill(NaN32, n_states, n_messages, n_simulations, n_biases);
 payoff_loss_r = fill(NaN32, n_messages, n_actions, n_simulations, n_biases);
 estimation_error_s = fill(NaN32, n_states, n_messages, n_simulations, n_biases);
 estimation_error_r = fill(NaN32, n_messages, n_actions, n_simulations, n_biases);
-payoff_loss_at_min_N_s = fill(NaN32, n_simulations, n_biases);
-payoff_loss_at_min_N_r = fill(NaN32, n_simulations, n_biases);
-is_mutual_best_reply = falses(n_simulations, n_biases)
-
-# visits to (m,0) when m reveals type 0 and a = 0.1
-N_r_m0 = Int[]
-underestimate_r = Float32[]
-avg_type = Float32[]
-a = findfirst(A .== 0.1f0)
 
 for bias_idx in 1:n_biases
 	# some variables must be global
@@ -275,7 +266,6 @@ for bias_idx in 1:n_biases
 	results = load(joinpath(dir,"results.jld2"))
 	Q_s = results["Q_s"]
 	Q_r = results["Q_r"]
-	n_visits = results["n_visits"]
 	N_s[:,:,:,bias_idx] .= results["N_s"]
 	N_r[:,:,:,bias_idx] .= results["N_r"]
 
@@ -295,24 +285,6 @@ for bias_idx in 1:n_biases
 		# exclude off-path messages for the receiver
 		off_path_messages = get_off_path_messages(policy_s)
 		payoff_loss_r[off_path_messages,:,z,bias_idx] .= NaN
-		# payoff loss at the least explored on-path pair
-		payoff_loss_at_min_N_s[z,bias_idx] = payoff_loss_s[:,:,z,bias_idx][argmin(N_s[:,:,z,bias_idx])]
-		payoff_loss_at_min_N_r[z,bias_idx] = payoff_loss_r[.!off_path_messages,:,z,bias_idx][argmin(N_r[.!off_path_messages,:,z,bias_idx])]
-		# check for exact mutual best replies
-		mass_on_suboptim_s = get_mass_on_suboptim(policy_s, get_best_reply_s(policy_r))
-		mass_on_suboptim_r = get_mass_on_suboptim(policy_r, get_best_reply_r(policy_s))
-		is_mutual_best_reply[z,bias_idx] = all(iszero, mass_on_suboptim_s) && all(iszero, mass_on_suboptim_r[.!off_path_messages])
-
-		# receiver's error at b = 0.075
-		bias == 0.075f0 || continue
-		is_mutual_best_reply[z,bias_idx] && continue
-		posterior = get_posterior(policy_s)
-		m = findfirst((posterior[1,:] .== 1) .& (policy_r[:,a] .== 1))
-		m === nothing && continue
-		push!(N_r_m0, N_r[m,1,z,bias_idx])
-		push!(underestimate_r, q_r[m,1] - Q_r[m,1,z])
-		# average type over all visits to (m,0)
-		push!(avg_type, mean(T, weights(n_visits[:,m,1,z])))
 	end
 end
 
@@ -382,27 +354,6 @@ pgfsave(joinpath(PDF_DIR, "visits.pdf"), pl_visits)
 # numbers reported in the text (sender, receiver)
 is_on_path_r = .!isnan.(payoff_loss_r)
 println("minimum visits via exploration: ", minimum(N_s), ", ", minimum(N_r[is_on_path_r]))
-println("5th percentile of visits via exploration: ", quantile(N_s[:], 0.05), ", ", quantile(N_r[is_on_path_r], 0.05))
-freq_loss_s = mean(payoff_loss_at_min_N_s .> 0.1f0 + tol)
-freq_loss_r = mean(payoff_loss_at_min_N_r .> 0.1f0 + tol)
-println("frequency of payoff loss > 0.1 at the least explored pair: ", freq_loss_s, ", ", freq_loss_r)
-println("simulations converging to a Nash equilibrium: ", count(is_mutual_best_reply), " of ", length(is_mutual_best_reply))
-is_mutual_best_reply_ = reshape(is_mutual_best_reply, 1, 1, n_simulations, n_biases)
-is_best_reply_s = payoff_loss_s .<= tol
-is_best_reply_r = payoff_loss_r .<= tol
-println("mean estimation error (best replies, all): ", mean(estimation_error_s[is_best_reply_s]), ", ", mean(estimation_error_r[is_best_reply_r]))
-println("mean estimation error (best replies, Nash): ", mean(estimation_error_s[is_best_reply_s .& is_mutual_best_reply_]), ", ", mean(estimation_error_r[is_best_reply_r .& is_mutual_best_reply_]))
-is_large_loss_s = payoff_loss_s .> 0.3f0 + tol
-is_large_loss_r = payoff_loss_r .> 0.3f0 + tol
-println("mean estimation error (payoff loss > 0.3, all): ", mean(estimation_error_s[is_large_loss_s]), ", ", mean(estimation_error_r[is_large_loss_r]))
-println("mean estimation error (payoff loss > 0.3, Nash): ", mean(estimation_error_s[is_large_loss_s .& is_mutual_best_reply_]), ", ", mean(estimation_error_r[is_large_loss_r .& is_mutual_best_reply_]))
-println("simulations not converging to a Nash equilibrium at b = 0.075: ", count(.!is_mutual_best_reply[:,set_biases .== 0.075f0]))
-println("at b = 0.075, receiver takes action 0.1 following a message revealing type 0: ", length(avg_type))
-if !isempty(avg_type)
-	println("average underestimate of the payoff of action 0: ", mean(underestimate_r))
-	println("visits to (m,0) via exploration: ", extrema(N_r_m0))
-	println("average type over all visits to (m,0): ", extrema(avg_type))
-end
 
 return nothing
 
@@ -440,26 +391,6 @@ function write_nash_table(filename, header, table_rows, label)
 	open(joinpath(FIG_DIR, filename), "w") do file
 		write(file, join(lines, "\n"))
 	end
-end
-
-# numbers reported in the text for the positive discount factor
-function show_discounting_statistics(data; tol = 1f-6)
-	_, best_nash = get_equilibria(length(set_biases))
-	posterior_mean_variance = cat(data["posterior_mean_variance"]...,dims=2)
-	is_more_informative = posterior_mean_variance .> best_nash["posterior_mean_variance"]' .+ tol
-	println("frequency more informative than the optimal equilibrium for b in (0.2,0.3]: ", mean(is_more_informative[:,0.2f0 .< set_biases .<= 0.3f0]))
-	is_high_bias = set_biases .> 0.3f0
-	println("frequency more informative than babbling for b > 0.3: ", mean(is_more_informative[:,is_high_bias]))
-	max_mass_on_suboptim_s = cat(data["max_mass_on_suboptim_s"]...,dims=2)
-	max_mass_on_suboptim_r = cat(data["max_mass_on_suboptim_r"]...,dims=2)
-	freq_best_reply_s = mean(max_mass_on_suboptim_s[:,is_high_bias] .< gtol)
-	freq_best_reply_r = mean(max_mass_on_suboptim_r[:,is_high_bias] .< gtol)
-	println("frequency of approximate best replies for b > 0.3 (sender, receiver): ", freq_best_reply_s, ", ", freq_best_reply_r)
-	reward_s = cat(data["expected_reward_s"]...,dims=2)
-	reward_r = cat(data["expected_reward_r"]...,dims=2)
-	is_better_s = reward_s .> data["babbling_reward_s"]' .+ tol
-	is_better_r = reward_r .> data["babbling_reward_r"]' .+ tol
-	println("frequency both agents better off than under babbling for b > 0.3: ", mean(is_better_s[:,is_high_bias] .& is_better_r[:,is_high_bias]))
 end
 
 const STEP_BIAS  = 0.005f0                                            # baseline + robustness + eps-greedy + discounting
@@ -584,7 +515,7 @@ header = raw"""
         \midrule"""
 table_rows = [("Softmax (baseline)", config_sto["alpha_s"], data_sto)]
 for alpha in [0.1, 0.01, 0.005, 0.001]
-	_, data_eps = read_data(joinpath(ROOT, "output/epsilon_greedy", "$(alpha)_$(alpha)_2.5e-6_2.5e-6_0.5_0.5_random"))
+	_, data_eps = read_data(joinpath(ROOT, "output/epsilon_greedy", "$(alpha)_$(alpha)_1.25e-6_1.25e-6_0.5_0.5_random"))
 	push!(table_rows, (raw"$\varepsilon$-greedy", alpha, data_eps))
 end
 write_nash_table("frequency_nash_eps_greedy.tex", header, table_rows, "eps-greedy")
@@ -603,7 +534,6 @@ header = raw"""
         \midrule"""
 table_rows = [(raw"$0$ (baseline)", nothing, data_sto), (string(raw"$", config_discounting["delta"], raw"$"), nothing, data_discounting)]
 write_nash_table("frequency_nash_discounting.tex", header, table_rows, "discounting")
-show_discounting_statistics(data_discounting)
 
 # ---- visits via exploration (from output/visits) ----
 println("\n[paper figures] visits via exploration (output/visits)")

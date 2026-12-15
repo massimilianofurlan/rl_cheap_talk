@@ -139,4 +139,4 @@ To generate the paper figures and tables switch to the branch ```main``` and run
 
 ```julia --threads=auto figures/make_paper_figures.jl```
 
-Figures and tables are saved in ```output/paper_figures``` (PDFs in ```output/paper_figures/pdf```). The script also prints the statistics reported in Appendices B and C.
+Figures and tables are saved in ```output/paper_figures``` (PDFs in ```output/paper_figures/pdf```).
