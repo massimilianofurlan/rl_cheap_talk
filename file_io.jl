@@ -177,8 +177,8 @@ function show_experiment_outcomes(set_nash, best_nash, statistics)
     add_row(statistics_table, statistics, "quant_max_mass_on_suboptim", text = "gamma_nash (.25, .50, 0.75)")
     add_row(statistics_table, statistics, "freq_nash", text = "freq_nash (max_γ < 1f-2)"; std = false)
     open("$temp_dir/experiment_outcomes.txt","w") do io
-        pretty_table(io, reduce(vcat, best_nash_table), header = best_nash_header, columns_width = [30,40], hlines = [0,1,6])
-        pretty_table(io, reduce(vcat, statistics_table), header = statistics_header, columns_width = [30,40,40], hlines = [0,1,2,4,5,7,8,11,12,16,17,20,21,25])
+        pretty_table(io, reduce(vcat, best_nash_table), column_labels = best_nash_header, fixed_data_column_widths = [30,40], display_size = (-1,-1))
+        pretty_table(io, reduce(vcat, statistics_table), column_labels = statistics_header, fixed_data_column_widths = [30,40,40], table_format = TextTableFormat(horizontal_lines_at_data_rows = [1,3,4,6,7,10,11,15,16,19,20]), display_size = (-1,-1))
     end
     quiet || run(`cat $temp_dir/experiment_outcomes.txt`)
 
@@ -196,7 +196,7 @@ function show_experiment_outcomes(set_nash, best_nash, statistics)
     add_row(nash_table, statistics, "freq_is_greedy_s", std=false, keys_=nash_idxs)
     add_row(nash_table, statistics, "freq_is_greedy_r", std=false, keys_=nash_idxs)
     open("$temp_dir/nash_outcomes.txt","w") do io
-        pretty_table(io, reduce(vcat, nash_table), header = nash_header, hlines = [0,1,4,5,11])
+        pretty_table(io, reduce(vcat, nash_table), column_labels = nash_header, table_format = TextTableFormat(horizontal_lines_at_data_rows = [3,4]), display_size = (-1,-1))
     end
     quiet || run(`cat $temp_dir/nash_outcomes.txt`)
 
@@ -216,7 +216,7 @@ function show_experiment_outcomes(set_nash, best_nash, statistics)
     add_row(class_table, statistics, "freq_is_greedy_s", std=false, keys_=class_idxs)
     add_row(class_table, statistics, "freq_is_greedy_r", std=false, keys_=class_idxs)
     open("$temp_dir/class_outcomes.txt","w") do io
-        pretty_table(io, reduce(vcat, class_table), header = class_header, hlines = [0,1,4,5,11])
+        pretty_table(io, reduce(vcat, class_table), column_labels = class_header, table_format = TextTableFormat(horizontal_lines_at_data_rows = [3,4]), display_size = (-1,-1))
     end
     quiet || run(`cat $temp_dir/class_outcomes.txt`)
     end
