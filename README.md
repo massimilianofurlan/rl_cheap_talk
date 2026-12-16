@@ -10,21 +10,21 @@ This repository contains the code for [*"D. Condorelli, M. Furlan (2024). Cheap 
 
 ## Installation
 
-1. **Install Julia:** Download and install Julia: [julialang.org](https://julialang.org).
+1. **Install Julia:** Download and install Julia 1.11.3 from [julialang.org](https://julialang.org).
 
 2. **Install Dependencies:** Run in the Julia REPL:
 
     ```
     using Pkg
-    Pkg.add("ArgParse")
-    Pkg.add("TOML")
-    Pkg.add("JLD2")
-    Pkg.add("PrettyTables")
-    Pkg.add("ProgressMeter")
-    Pkg.add("Random")
-    Pkg.add("StatsBase")
-    Pkg.add("PGFPlotsX")
-    Pkg.add("DataStructures")
+    Pkg.add(name="ArgParse", version="1.2.0")
+    Pkg.add(name="TOML", version="1.0.3")
+    Pkg.add(name="JLD2", version="0.6.7")
+    Pkg.add(name="PrettyTables", version="3.5.1")
+    Pkg.add(name="ProgressMeter", version="1.13.0")
+    Pkg.add(name="Random", version="1.11.0")
+    Pkg.add(name="StatsBase", version="0.34.13")
+    Pkg.add(name="PGFPlotsX", version="1.6.2")
+    Pkg.add(name="DataStructures", version="0.19.7")
     Pkg.add(name="NonlinearSolve", version="4.32.0")
     ```
     
@@ -75,7 +75,7 @@ This repository contains the code for [*"D. Condorelli, M. Furlan (2024). Cheap 
     
     ```
     using Pkg
-    Pkg.add("PGFPlotsX")
+    Pkg.add(name="PGFPlotsX", version="1.6.2")
     ```
     Note that PGFPlotsX also requires having a LaTeX installation on your machine. 
 
